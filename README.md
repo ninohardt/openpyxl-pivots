@@ -1,16 +1,16 @@
 # openpyxl-pivots
 
-Experimental native creation of ordinary worksheet-backed PivotTables with
-openpyxl 3.1.5.
+Native creation of worksheet-backed PivotTables for openpyxl 3.1.5.
 
 `openpyxl` can preserve existing PivotTables, but it does not expose a public
 API for creating them. `openpyxl-pivots` builds the required object graph and
 uses openpyxl's existing OOXML serializers and package writer.
 
-> [!WARNING]
-> This is an alpha package. Keep a
-> backup of important workbooks and validate generated files in the versions
-> of Excel used by your application.
+> [!NOTE]
+> This package is pre-1.0 (beta): the API may still evolve, and automated
+> verification currently runs against desktop Excel on Windows (English).
+> Validate generated workbooks in the Excel versions and platforms your
+> application targets.
 
 ## Installation
 
@@ -214,11 +214,11 @@ representative workloads before using this in a request/response path.
 
 ## Project direction
 
-The package is an incubation layer for PivotTable creation. A focused proposal
-for eventual openpyxl integration is available in
-[`docs/upstream-proposal.md`](docs/upstream-proposal.md). The extension remains
-useful as an experimental high-level builder and as a potential compatibility
-layer even if full creation support is not accepted upstream.
+`openpyxl-pivots` is maintained as a standalone companion package for
+`openpyxl`. Contributing PivotTable creation upstream to `openpyxl` remains
+desirable — a focused proposal for a smaller initial upstream API is in
+[`docs/upstream-proposal.md`](docs/upstream-proposal.md) — and in the meantime
+this package provides a usable high-level builder on top of `openpyxl`.
 
 ## License
 

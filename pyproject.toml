@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openpyxl-pivots"
 version = "0.3.0"
-description = "Experimental native PivotTable creation for openpyxl"
+description = "Native PivotTable creation for openpyxl"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 dependencies = ["openpyxl>=3.1.5,<3.2"]
 keywords = ["excel", "openpyxl", "ooxml", "pivot-table", "xlsx"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
