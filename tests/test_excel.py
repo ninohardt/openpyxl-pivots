@@ -1,55 +1,54 @@
-"""Opt-in Windows/desktop Excel smoke test. Never runs in ordinary CI."""
-from datetime import date
-import os
-from pathlib import Path
-import sys
-from tempfile import TemporaryDirectory
-import unittest
-from xml.etree import ElementTree as ET
-from zipfile import ZipFile
+"""Opt-in check against a real desktop Excel. Never runs in ordinary CI.
 
-from test_regressions import build, NS
+Set ``OPENPYXL_PIVOTS_EXCEL=1`` on Windows with desktop Excel and ``pywin32``
+installed. Every catalogue case, plus a batch of random configurations, is
+opened in a hidden Excel instance: the workbook must load without a repair,
+refreshing the PivotTable must not change a single cell, and the definition
+Excel saves must describe the same report (see ``excel_oracle.py``).
+"""
+import os
+import random
+import sys
+import unittest
+
+from openpyxl_pivots import PivotBuildError
+
+from cases import CASES, random_case
+from excel_oracle import Excel, differences
+
+FUZZ_CASES = int(os.environ.get("OPENPYXL_PIVOTS_EXCEL_FUZZ", "25"))
+FUZZ_SEED = int(os.environ.get("OPENPYXL_PIVOTS_EXCEL_SEED", "0"))
 
 
 @unittest.skipUnless(sys.platform == "win32" and os.environ.get("OPENPYXL_PIVOTS_EXCEL") == "1",
                      "requires Windows desktop Excel and OPENPYXL_PIVOTS_EXCEL=1")
 class ExcelTests(unittest.TestCase):
-    def test_open_refresh_save_blank_axis_matrix(self):
-        import win32com.client
+    @classmethod
+    def setUpClass(cls):
+        cls.excel = Excel()
+        cls.excel.__enter__()
+        print(f"Desktop Excel {cls.excel.version}")
 
-        excel = win32com.client.DispatchEx("Excel.Application")
-        try:
-            excel.Visible = False
-            excel.DisplayAlerts = False
-            print(f"Desktop Excel {excel.Version}, build {excel.Build}")
-            with TemporaryDirectory() as directory:
-                for member in ("North", 1, 1.5, True, date(2025, 1, 1)):
-                    for axis in ("row", "col"):
-                        with self.subTest(member=member, axis=axis):
-                            rows = [(member, "X", 10), (None, "X", 20)]
-                            if axis == "col":
-                                rows = [(c, r, v) for r, c, v in rows]
-                            wb, _, _ = build(rows, refresh_on_load=False)
-                            path = Path(directory) / "generated.xlsx"
-                            saved = Path(directory) / "excel-saved.xlsx"
-                            if saved.exists():
-                                saved.unlink()
-                            wb.save(path)
-                            book = excel.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False,
-                                                        CorruptLoad=0, AddToMru=False)
-                            try:
-                                pivots = book.Worksheets("Pivot").PivotTables()
-                                self.assertEqual(pivots.Count, 1)
-                                pivot = pivots.Item(1)
-                                self.assertEqual(pivot.TableRange2.Value[-1][-1], 30)
-                                self.assertTrue(pivot.RefreshTable())
-                                self.assertEqual(pivot.TableRange2.Value[-1][-1], 30)
-                                book.SaveAs(str(saved), FileFormat=51)
-                            finally:
-                                book.Close(SaveChanges=False)
-                            with ZipFile(saved) as archive:
-                                root = ET.fromstring(archive.read("xl/workbook.xml"))
-                                for recovery in root.findall("x:fileRecoveryPr", NS):
-                                    self.assertNotIn(recovery.get("repairLoad"), ("1", "true"))
-        finally:
-            excel.Quit()
+    @classmethod
+    def tearDownClass(cls):
+        cls.excel.__exit__(None, None, None)
+
+    def test_catalogue_matches_excel(self):
+        for case in CASES:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(differences(self.excel.examine(case)), [])
+
+    def test_random_configurations_match_excel(self):
+        rng = random.Random(FUZZ_SEED)
+        for number in range(FUZZ_CASES):
+            case = random_case(rng, number)
+            with self.subTest(case=case["name"], options=case["options"]):
+                try:
+                    result = self.excel.examine(case)
+                except PivotBuildError:
+                    continue  # e.g. random filters that leave no record
+                self.assertEqual(differences(result), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

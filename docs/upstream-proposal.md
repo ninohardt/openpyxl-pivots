@@ -19,6 +19,13 @@ An external proof of concept now creates a PivotTable with:
 - cached records and a materialized initial result; and
 - `refreshOnLoad` so Excel can rebuild the view.
 
+Since this proposal was written the proof of concept has grown well beyond
+that boundary (several row, column, value, and filter fields, layouts, sorting,
+grouping, tables and defined names as sources) and is verified against desktop
+Excel by an automated oracle; see the README and `docs/testing.md`. The
+deliberately small boundary below is still what is proposed for a first
+upstream version.
+
 The generated package round-trips through openpyxl, has been smoke-tested in
 LibreOffice, and opens successfully in desktop Microsoft Excel without a repair
 warning for the supported test case.

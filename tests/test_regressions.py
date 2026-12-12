@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl_pivots import PivotBuildError, add_pivot_table
-from openpyxl_pivots.builder import _build_field_cache
+from openpyxl_pivots.cache import build_field_cache
 
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -115,7 +115,7 @@ class CacheRegressionTests(unittest.TestCase):
                 return str.__eq__(self, other)
 
         size = 800
-        cache = _build_field_cache([CountedText(str(i)) for i in range(size)], categorical=True)
+        cache = build_field_cache([CountedText(str(i)) for i in range(size)], categorical=True)
         self.assertEqual(cache.indices, tuple(range(size)))
         self.assertLess(CountedText.comparisons, size * 10)
 
@@ -125,9 +125,10 @@ class AggregationTests(unittest.TestCase):
         rows = [("A", "X", 2), ("A", "X", 4), ("A", "Y", 12),
                 ("B", "X", None), ("B", "X", 8)]
         expected = {
-            "sum": [[6, 12, 18], [8, 0, 8], [14, 12, 26]],
-            "count": [[2, 1, 3], [1, 0, 1], [3, 1, 4]],
-            "countNums": [[2, 1, 3], [1, 0, 1], [3, 1, 4]],
+            # Excel leaves a cell without source records empty, also for sums and counts.
+            "sum": [[6, 12, 18], [8, None, 8], [14, 12, 26]],
+            "count": [[2, 1, 3], [1, None, 1], [3, 1, 4]],
+            "countNums": [[2, 1, 3], [1, None, 1], [3, 1, 4]],
             "average": [[3, 12, 6], [8, None, 8], [14 / 3, 12, 6.5]],
             "min": [[2, 12, 2], [8, None, 8], [2, 12, 2]],
             "max": [[4, 12, 12], [8, None, 8], [8, 12, 12]],
@@ -192,7 +193,8 @@ class ValidationTests(unittest.TestCase):
 
     def test_invalid_field_arguments(self):
         for kwargs in ({"row": []}, {"value": []}, {"column": []}, {"column": ""},
-                       {"row": "missing"}, {"row": "value"}, {"aggregation": []}):
+                       {"row": "missing"}, {"value": "missing"}, {"aggregation": []},
+                       {"row": "row", "column": "row"}, {"aggregation": "median"}):
             with self.subTest(kwargs=kwargs):
                 self.assert_unchanged_failure(**kwargs)
 

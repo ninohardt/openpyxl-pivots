@@ -1,4 +1,4 @@
-"""Build a small, worksheet-backed OOXML PivotTable object graph.
+"""Build worksheet-backed OOXML PivotTables.
 
 openpyxl already contains serializers and package writers for PivotTables.  It
 does not expose a creation API, however.  This module derives the required
@@ -8,155 +8,467 @@ target worksheet using openpyxl's existing writer pipeline.
 
 from __future__ import annotations
 
-from collections import defaultdict
-from dataclasses import dataclass
 from datetime import date, datetime
-from math import isfinite
-from numbers import Real
-from typing import Any, Iterable
+from typing import Any
 
 from openpyxl.pivot.cache import (
     CacheDefinition,
     CacheField,
     CacheSource,
-    SharedItems,
+    FieldGroup,
     WorksheetSource,
 )
-from openpyxl.pivot.fields import (
-    Boolean,
-    DateTimeField,
-    Index,
-    Missing,
-    Number,
-    Text,
-)
-from openpyxl.pivot.record import Record, RecordList
+from openpyxl.pivot.fields import Index
+from openpyxl.pivot.record import RecordList
 from openpyxl.pivot.table import (
-    DataField,
+    AutoSortScope,
+    DataField as PivotDataField,
     FieldItem,
     Location,
+    PageField,
+    PivotArea,
     PivotField,
     PivotTableStyle,
+    Reference,
     RowColField,
     RowColItem,
     TableDefinition,
 )
 from openpyxl.styles import Font, PatternFill
+from openpyxl.styles.numbers import BUILTIN_FORMATS_MAX_SIZE, builtin_format_id
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 from openpyxl.worksheet.worksheet import Worksheet
-from openpyxl.utils.cell import (
-    get_column_letter,
-    range_boundaries,
+
+from .aggregate import DIV0, is_number
+from .cache import (
+    DATE_GROUP_CACHE_ORDER,
+    AxisField,
+    build_cache_records,
+    build_field_cache,
+    cache_key,
+    date_group_bounds,
+    date_group_field,
+    date_group_items,
+    date_group_name,
+    date_group_position,
+    fold_text,
+    grouped_axis_field,
+    missing_cell_value,
+    number_grouping,
+    plain_axis_field,
+)
+from .errors import PivotBuildError
+from .layout import (
+    GRAND,
+    SUBTOTAL,
+    DataField,
+    Totals,
+    axis_lines,
+    build_report,
+    build_tree,
+    sibling_order,
+)
+from .source import read_source, resolve_source
+from .spec import (
+    ALL,
+    AGGREGATIONS,
+    COUNTING_AGGREGATIONS,
+    LAYOUTS,
+    SORTS,
+    Field,
+    NumberGroup,
+    Value,
+    as_field,
+    as_field_list,
+    as_filter_list,
+    as_value,
+    as_value_list,
 )
 
+# Kept for callers and tests that reached into the original single module.
+_build_field_cache = build_field_cache
+_cache_key = cache_key
 
-class PivotBuildError(ValueError):
-    """Raised when a requested PivotTable cannot be represented by the MVP."""
+#: OOXML's "data" pseudo-field: where the value captions sit on an axis.
+_DATA_FIELD = -2
+#: The same pseudo-field inside a pivotArea reference (unsigned -2).
+_DATA_REFERENCE = 4294967294
 
-
-@dataclass(frozen=True)
-class _Source:
-    worksheet: Any
-    ref: str
-    min_col: int
-    min_row: int
-    max_col: int
-    max_row: int
-
-
-@dataclass(frozen=True)
-class _FieldCache:
-    shared_items: SharedItems
-    indices: tuple[int, ...] | None
-
-
-_AGGREGATION_LABELS = {
-    "sum": "Sum",
-    "count": "Count",
-    "countNums": "Count",
-    "average": "Average",
-    "min": "Min",
-    "max": "Max",
-}
+_PERCENT_FORMAT = "0.00%"
 
 
 def add_pivot_table(
     worksheet,
     *,
-    source: str | tuple[Any, str],
+    source,
     destination: str,
     name: str,
-    row: str,
-    value: str,
-    column: str | None = None,
-    aggregation: str = "sum",
+    rows=None,
+    columns=None,
+    values=None,
+    filters=None,
+    row=None,
+    column=None,
+    value=None,
+    aggregation=None,
+    layout: str = "tabular",
+    values_on: str = "columns",
+    grand_total_row: bool = True,
+    grand_total_column: bool = True,
+    subtotals=True,
+    sort: str | None = None,
     style: str = "PivotStyleMedium9",
+    show_row_stripes: bool = False,
+    show_column_stripes: bool = False,
+    missing_caption: str | None = None,
+    row_header_caption: str | None = None,
+    column_header_caption: str | None = None,
+    grand_total_caption: str | None = None,
     refresh_on_load: bool = True,
 ):
     """Create and attach a worksheet-backed PivotTable.
 
-    Parameters are deliberately narrow while creation support is experimental.
-    ``source`` may be ``"Data!A1:D100"``, ``"A1:D100"`` (same worksheet), or
-    ``(source_worksheet, "A1:D100")``.
+    ``source``
+        ``"Data!A1:D100"``, ``"A1:D100"`` (same worksheet),
+        ``(source_worksheet, "A1:D100")``, an openpyxl ``Table``, or the name
+        of a table or defined name in the workbook.
+    ``destination``
+        Top-left cell of the report. Report filters are written there, with
+        the PivotTable itself starting two rows below the last filter.
+    ``rows`` / ``columns`` / ``filters``
+        Field names or :class:`~openpyxl_pivots.Field` objects, outermost
+        first. ``filters`` also accepts ``{"Channel": "Retail"}``.
+    ``values``
+        Field names, ``(field, aggregation)`` pairs or
+        :class:`~openpyxl_pivots.Value` objects.
+    ``row`` / ``column`` / ``value`` / ``aggregation``
+        Single-field shorthand kept from earlier releases.
+    ``layout``
+        ``"tabular"`` (default), ``"outline"`` or ``"compact"`` (Excel's own
+        default report layout).
+    ``values_on``
+        ``"columns"`` or ``"rows"``: where several value fields are listed.
+    ``subtotals``
+        ``True`` (Excel's default position for the layout), ``False``,
+        ``"top"`` or ``"bottom"``. Tabular reports always subtotal at the
+        bottom.
+    ``sort``
+        Default item order for row/column fields: ``None``/``"source"``
+        (first appearance), ``"ascending"`` or ``"descending"``.
+
+    Returns the openpyxl ``TableDefinition`` that was attached.
     """
     if not isinstance(worksheet, Worksheet):
         raise PivotBuildError("target must be a normal, writable worksheet")
-    if not isinstance(aggregation, str) or aggregation not in _AGGREGATION_LABELS:
-        allowed = ", ".join(_AGGREGATION_LABELS)
-        raise PivotBuildError(f"aggregation must be one of: {allowed}")
-
     wb = worksheet.parent
-    field_arguments = {"row": row, "value": value}
-    if column is not None:
-        field_arguments["column"] = column
-    for argument, field in field_arguments.items():
-        if not isinstance(field, str) or not field:
-            raise PivotBuildError(
-                f"{argument} must be a single source field name, got {type(field).__name__}"
-            )
+
+    row_specs = _axis_argument("row", row, "rows", rows)
+    col_specs = _axis_argument("column", column, "columns", columns)
+    value_specs = _value_argument(value, values, aggregation)
+    filter_specs = as_filter_list(filters)
 
     if not isinstance(style, str) or not style:
         raise PivotBuildError("style must be a non-empty string")
-    if not isinstance(refresh_on_load, bool):
-        raise PivotBuildError("refresh_on_load must be a boolean")
+    for label, flag in (
+        ("refresh_on_load", refresh_on_load),
+        ("grand_total_row", grand_total_row),
+        ("grand_total_column", grand_total_column),
+        ("show_row_stripes", show_row_stripes),
+        ("show_column_stripes", show_column_stripes),
+    ):
+        if not isinstance(flag, bool):
+            raise PivotBuildError(f"{label} must be a boolean")
+    if layout not in LAYOUTS:
+        raise PivotBuildError(f"layout must be one of: {', '.join(LAYOUTS)}")
+    if values_on not in ("columns", "rows"):
+        raise PivotBuildError("values_on must be 'columns' or 'rows'")
+    if not (isinstance(subtotals, bool) or (isinstance(subtotals, str) and subtotals in ("top", "bottom"))):
+        raise PivotBuildError("subtotals must be True, False, 'top', or 'bottom'")
+    if sort is not None and sort not in SORTS:
+        raise PivotBuildError(f"sort must be one of: {', '.join(SORTS)}")
+    for label, caption in (
+        ("missing_caption", missing_caption),
+        ("row_header_caption", row_header_caption),
+        ("column_header_caption", column_header_caption),
+        ("grand_total_caption", grand_total_caption),
+    ):
+        if caption is not None and (not isinstance(caption, str) or not caption):
+            raise PivotBuildError(f"{label} must be a non-empty string")
+
     _validate_name(wb, name)
-    _destination_cell(destination)
-    source_info = _resolve_source(worksheet, source)
-    headers, records = _read_source(source_info)
+    left, top = _destination_cell(destination)
+    source_info = resolve_source(worksheet, source)
+    data = read_source(source_info)
+    headers, records = data.headers, data.records
     field_index = {header: idx for idx, header in enumerate(headers)}
-    requested = [row, value] + ([column] if column is not None else [])
-    missing = [field for field in requested if field not in field_index]
+
+    axis_specs = row_specs + col_specs + filter_specs
+    requested = [spec.name for spec in axis_specs] + [spec.field for spec in value_specs]
+    missing = list(dict.fromkeys(field for field in requested if field not in field_index))
     if missing:
         raise PivotBuildError(f"unknown source field(s): {', '.join(missing)}")
-    if len(set(requested)) != len(requested):
-        raise PivotBuildError("row, column, and value fields must be different in this MVP")
+    axis_names = [spec.name for spec in axis_specs]
+    if len(set(axis_names)) != len(axis_names):
+        repeated = next(field for field in axis_names if axis_names.count(field) > 1)
+        raise PivotBuildError(
+            f"field {repeated!r} can be used only once across rows, columns, and filters"
+        )
+    if not value_specs:
+        raise PivotBuildError("at least one value field is required")
     if not records:
         raise PivotBuildError("the source range has headers but no data rows")
+    for spec in row_specs + col_specs:
+        if spec.selected is not ALL:
+            raise PivotBuildError(
+                f"selected applies to report filters only; use items=[...] for {spec.name!r}"
+            )
+    for spec in filter_specs:
+        if spec.sort_by is not None:
+            raise PivotBuildError("sort_by does not apply to report filters")
+        if spec.selected is not ALL and (spec.hide or spec.items is not None):
+            raise PivotBuildError(
+                f"filter {spec.name!r}: use either selected or hide/items, not both"
+            )
 
-    row_idx = field_index[row]
-    value_idx = field_index[value]
-    col_idx = field_index[column] if column else None
-    _validate_values(records, value_idx, aggregation, value)
+    data_fields = _resolve_values(value_specs, field_index, headers, records)
+    several = len(data_fields) > 1
+    data_rows = several and values_on == "rows"
+    data_cols = several and not data_rows
 
+    # --- cache -------------------------------------------------------------
+    axis_indices = {field_index[spec.name] for spec in axis_specs}
+    value_indices = {field.index for field in data_fields}
+    columns_of_values = list(zip(*records))
     field_caches = [
-        _build_field_cache([record[idx] for record in records], categorical=(idx != value_idx))
+        build_field_cache(
+            columns_of_values[idx],
+            categorical=idx in axis_indices or idx not in value_indices,
+        )
         for idx in range(len(headers))
     ]
-    cache_fields = [
-        CacheField(
-            name=header,
-            sharedItems=field_cache.shared_items,
-            uniqueList=None,
-            numFmtId=0,
-            sqlType=None,
-            hierarchy=None,
-            level=None,
-            databaseField=None,
-        )
-        for header, field_cache in zip(headers, field_caches)
+
+    default_sort = sort or "source"
+    default_subtotal = subtotals is not False
+    groups: dict[int, dict] = {}
+    extra_names: list[str] = []
+    # Excel keeps field names and value captions in one namespace.
+    taken_names = {fold_text(header) for header in headers}
+    taken_names.update(fold_text(field.caption) for field in data_fields)
+
+    def expand(spec: Field, axis: str) -> list[AxisField]:
+        idx = field_index[spec.name]
+        column_values = columns_of_values[idx]
+        field_sort = spec.sort or default_sort
+        if isinstance(spec.group, NumberGroup):
+            grouping = number_grouping(column_values, spec.group, spec.name)
+            groups[idx] = {"number": grouping}
+            fields = [
+                grouped_axis_field(idx, spec.name, grouping.labels, grouping.positions, field_sort)
+            ]
+        elif spec.date_groups:
+            start, end = date_group_bounds(column_values, spec.name)
+            first_year = min(moment.year for moment in column_values)
+            parts: dict[str, dict] = {}
+            for part in DATE_GROUP_CACHE_ORDER:
+                if part not in spec.date_groups:
+                    continue
+                group_name = date_group_name(part, spec.name)
+                if fold_text(group_name) in taken_names:
+                    raise PivotBuildError(
+                        f"grouping {spec.name!r} needs the field name {group_name!r}, "
+                        "which already exists"
+                    )
+                taken_names.add(fold_text(group_name))
+                parts[part] = {
+                    "index": len(headers) + len(extra_names),
+                    "name": group_name,
+                    "items": date_group_items(part, start, end, column_values),
+                }
+                extra_names.append(group_name)
+            groups[idx] = {"date": parts, "start": start, "end": end}
+            fields = []
+            for part in spec.date_groups:  # coarsest first, like Excel
+                info = parts[part]
+                positions = [date_group_position(part, moment, first_year) for moment in column_values]
+                fields.append(
+                    grouped_axis_field(info["index"], info["name"], info["items"], positions, field_sort)
+                )
+                info["field"] = fields[-1]
+            if len(fields) > 1 and (spec.hide or spec.items is not None or spec.selected is not ALL):
+                raise PivotBuildError(
+                    f"hide, items, and selected need a single date group on {spec.name!r}"
+                )
+            if len(fields) > 1 and spec.sort_by is not None:
+                raise PivotBuildError(f"sort_by needs a single date group on {spec.name!r}")
+        else:
+            fields = [
+                plain_axis_field(idx, spec.name, field_caches[idx], field_sort)
+            ]
+            fields[0].number_format = data.date_formats[idx]
+        for field in fields:
+            field.subtotal = default_subtotal if spec.subtotal is None else spec.subtotal
+        if spec.sort_by is not None:
+            if field_sort == "source":
+                raise PivotBuildError("sort_by needs sort='ascending' or sort='descending'")
+            captions = [candidate.caption for candidate in data_fields]
+            if spec.sort_by not in captions:
+                raise PivotBuildError(
+                    f"sort_by {spec.sort_by!r} is not a value field; use one of: "
+                    + ", ".join(captions)
+                )
+            fields[0].sort_by = spec.sort_by
+            fields[0].extra["sort_data"] = captions.index(spec.sort_by)
+        _apply_visibility(fields[0], spec, axis)
+        return fields
+
+    row_fields = [field for spec in row_specs for field in expand(spec, "row")]
+    col_fields = [field for spec in col_specs for field in expand(spec, "column")]
+    page_fields = [field for spec in filter_specs for field in expand(spec, "filter")]
+
+    # --- records that survive the filters ------------------------------------
+    filtering = [
+        (field, _visible_positions(field))
+        for field in row_fields + col_fields + page_fields
+        if field.selected is not None or any(item.hidden for item in field.items)
     ]
-    cache_records = _build_cache_records(records, field_caches, value_idx)
+    totals = Totals(1 + max(field.slot for field in data_fields))
+    slot_sources = _slot_sources(data_fields)
+    row_paths = set()
+    col_paths = set()
+    for number, record in enumerate(records):
+        if any(field.positions[number] not in visible for field, visible in filtering):
+            continue
+        row_path = tuple(field.positions[number] for field in row_fields)
+        col_path = tuple(field.positions[number] for field in col_fields)
+        row_paths.add(row_path)
+        col_paths.add(col_path)
+        totals.add(row_path, col_path, [record[idx] for idx in slot_sources])
+    if not row_paths:
+        raise PivotBuildError("the filters and hidden items exclude every source record")
+
+    # --- layout ------------------------------------------------------------
+    def row_sort_value(level, path):
+        return totals.raw(path, (), data_fields[row_fields[level].extra["sort_data"]])
+
+    def col_sort_value(level, path):
+        return totals.raw((), path, data_fields[col_fields[level].extra["sort_data"]])
+
+    subtotal_top = layout != "tabular" and subtotals != "bottom"
+    row_lines = axis_lines(
+        build_tree(row_paths),
+        row_fields,
+        len(data_fields) if data_rows else 0,
+        form="tabular" if layout == "tabular" else "outline",
+        order=sibling_order(row_fields, row_sort_value),
+        grand=grand_total_row,
+        subtotal_top=subtotal_top,
+    )
+    col_lines = axis_lines(
+        build_tree(col_paths),
+        col_fields,
+        len(data_fields) if data_cols else 0,
+        form="tabular",
+        order=sibling_order(col_fields, col_sort_value),
+        grand=grand_total_column,
+    )
+    missing_value = missing_cell_value(missing_caption)
+    report = build_report(
+        row_fields=row_fields,
+        col_fields=col_fields,
+        data_fields=data_fields,
+        data_on_rows=data_rows,
+        layout=layout,
+        row_lines=row_lines,
+        col_lines=col_lines,
+        totals=totals,
+        row_header_caption=row_header_caption or "Row Labels",
+        col_header_caption=column_header_caption or "Column Labels",
+        grand_total_caption=grand_total_caption or "Grand Total",
+        missing_value=missing_value,
+    )
+
+    # --- placement ---------------------------------------------------------
+    page_rows = len(page_fields) + 1 if page_fields else 0
+    table_top = top + page_rows
+    total_width = max(report.width, 2) if page_fields else report.width
+    total_height = page_rows + report.height
+    right = left + total_width - 1
+    bottom = top + total_height - 1
+    if bottom > 1048576 or right > 16384:
+        raise PivotBuildError("PivotTable output exceeds Excel worksheet limits")
+    if worksheet is source_info.worksheet and not (
+        right < source_info.min_col
+        or left > source_info.max_col
+        or bottom < source_info.min_row
+        or top > source_info.max_row
+    ):
+        raise PivotBuildError("PivotTable output must not overlap its source range")
+    _ensure_blank(worksheet, top, left, total_height, total_width)
+
+    # Nothing has been modified up to this point; every check has passed.
+    value_formats = [
+        field.number_format or (_PERCENT_FORMAT if field.show_as != "normal" else None)
+        for field in data_fields
+    ]
+    _render(
+        worksheet,
+        report,
+        left=left,
+        top=top,
+        table_top=table_top,
+        page_fields=page_fields,
+        value_formats=value_formats,
+    )
+
+    # --- cache definition --------------------------------------------------
+    cache_fields = []
+    for idx, (header, field_cache) in enumerate(zip(headers, field_caches)):
+        group = groups.get(idx, {})
+        field_group = None
+        if "number" in group:
+            field_group = group["number"].field_group(idx)
+        elif "date" in group:
+            field_group = FieldGroup(par=max(info["index"] for info in group["date"].values()))
+        cache_fields.append(
+            CacheField(
+                name=header,
+                sharedItems=field_cache.shared_items,
+                fieldGroup=field_group,
+                uniqueList=None,
+                numFmtId=_number_format_id(wb, data.date_formats[idx]) or 0,
+                sqlType=None,
+                hierarchy=None,
+                level=None,
+                databaseField=None,
+            )
+        )
+    for idx, group in groups.items():
+        for part in DATE_GROUP_CACHE_ORDER:
+            info = group.get("date", {}).get(part)
+            if info is None:
+                continue
+            cache_fields.append(
+                CacheField(
+                    name=info["name"],
+                    fieldGroup=date_group_field(
+                        part, idx, group["start"], group["end"], info["items"]
+                    ),
+                    uniqueList=None,
+                    numFmtId=0,
+                    sqlType=None,
+                    hierarchy=None,
+                    level=None,
+                    databaseField=False,
+                )
+            )
 
     cache_id = _next_cache_id(wb)
+    if source_info.name is not None:
+        worksheet_source = WorksheetSource(name=source_info.name)
+    else:
+        worksheet_source = WorksheetSource(
+            ref=source_info.ref, sheet=source_info.worksheet.title
+        )
     cache = CacheDefinition(
         saveData=None,
         # openpyxl deduplicates caches by serialized definition equality, but
@@ -165,125 +477,122 @@ def add_pivot_table(
         refreshedBy=f"openpyxl-pivots ({name})",
         refreshOnLoad=refresh_on_load,
         enableRefresh=None,
-        createdVersion=3,
+        createdVersion=6,
         refreshedVersion=8,
         minRefreshableVersion=3,
         recordCount=len(records),
-        cacheSource=CacheSource(
-            type="worksheet",
-            worksheetSource=WorksheetSource(
-                ref=source_info.ref,
-                sheet=source_info.worksheet.title,
-            ),
-        ),
+        cacheSource=CacheSource(type="worksheet", worksheetSource=worksheet_source),
         cacheFields=cache_fields,
     )
-    cache.records = RecordList(r=cache_records)
+    cache.records = RecordList(r=build_cache_records(records, field_caches))
 
-    row_keys = _ordered_unique(record[row_idx] for record in records)
-    col_keys = _ordered_unique(record[col_idx] for record in records) if column else []
-    if worksheet is source_info.worksheet:
-        left, top = _destination_cell(destination)
-        right = left + (len(col_keys) + 2 if column else 2) - 1
-        bottom = top + len(row_keys) + (3 if column else 2) - 1
-        if not (right < source_info.min_col or left > source_info.max_col
-                or bottom < source_info.min_row or top > source_info.max_row):
-            raise PivotBuildError("PivotTable output must not overlap its source range")
-    result_ref = _render_result(
-        worksheet,
-        destination,
-        row,
-        column,
-        value,
-        aggregation,
-        records,
-        row_idx,
-        col_idx,
-        value_idx,
-        row_keys,
-        col_keys,
-    )
+    # --- table definition --------------------------------------------------
+    compact = layout == "compact"
+    outline = layout != "tabular"
+    axis_of = {}
+    for axis, fields in (("axisRow", row_fields), ("axisCol", col_fields), ("axisPage", page_fields)):
+        for field in fields:
+            axis_of[field.index] = (axis, field)
 
     pivot_fields = []
-    for idx, field_cache in enumerate(field_caches):
-        axis = None
-        data_field = None
-        items = ()
-        if idx == row_idx:
-            axis = "axisRow"
-            items = _field_items(field_cache)
-        elif idx == col_idx:
-            axis = "axisCol"
-            items = _field_items(field_cache)
-        elif idx == value_idx:
-            data_field = True
-        pivot_fields.append(
-            PivotField(
-                axis=axis,
-                dataField=data_field,
-                items=items,
-                showAll=False,
-                compact=False,
-                outline=False,
-                subtotalTop=False,
-                defaultSubtotal=True,
-                includeNewItemsInFilter=True,
-            )
+    for idx in range(len(cache_fields)):
+        axis, field = axis_of.get(idx, (None, None))
+        options = dict(
+            axis=axis,
+            dataField=True if idx in value_indices else None,
+            showAll=False,
+            compact=compact,
+            outline=outline,
+            subtotalTop=subtotal_top,
+            includeNewItemsInFilter=True,
         )
+        if field is not None:
+            options.update(
+                items=_field_items(field),
+                defaultSubtotal=field.subtotal,
+                numFmtId=_number_format_id(wb, field.number_format),
+                multipleItemSelectionAllowed=True if field.multiple else None,
+            )
+            if field.sort in ("ascending", "descending"):
+                options["sortType"] = field.sort
+            if field.sort_by is not None:
+                options["autoSortScope"] = _auto_sort_scope(field.extra["sort_data"])
+        elif "date" in groups.get(idx, {}):
+            # Excel keeps the members of a grouped date field listed even
+            # though only its Years/Quarters/Months fields are on an axis.
+            count = field_caches[idx].shared_items.count
+            options["items"] = [FieldItem(x=item) for item in range(count)] + [
+                FieldItem(t="default")
+            ]
+            options["numFmtId"] = _number_format_id(wb, data.date_formats[idx])
+        pivot_fields.append(PivotField(**options))
 
-    row_item_indices = _key_indices(field_caches[row_idx], row_keys)
-    row_items = _axis_items(row_item_indices)
+    row_field_refs = [RowColField(x=field.index) for field in row_fields]
+    col_field_refs = [RowColField(x=field.index) for field in col_fields]
+    if data_rows:
+        row_field_refs.append(RowColField(x=_DATA_FIELD))
+    if data_cols:
+        col_field_refs.append(RowColField(x=_DATA_FIELD))
 
-    if column:
-        col_item_indices = _key_indices(field_caches[col_idx], col_keys)
-        col_fields = [RowColField(x=col_idx)]
-        col_items = _axis_items(col_item_indices)
-    else:
-        col_fields = []
-        col_items = [RowColItem()]
-
-    first_data_row = 2 if column else 1
+    table_left = get_column_letter(left)
+    table_right = get_column_letter(left + report.width - 1)
     pivot = TableDefinition(
         name=name,
         cacheId=cache_id,
-        dataOnRows=False,
+        dataOnRows=data_rows,
         dataCaption="Values",
+        grandTotalCaption=grand_total_caption,
+        missingCaption=missing_caption,
         updatedVersion=8,
         minRefreshableVersion=3,
-        createdVersion=3,
+        createdVersion=6,
         useAutoFormatting=True,
         applyWidthHeightFormats=True,
-        compact=False,
-        compactData=False,
-        outline=False,
-        gridDropZones=True,
+        itemPrintTitles=True,
+        indent=0,
+        compact=compact,
+        compactData=compact,
+        outline=outline,
+        outlineData=outline,
+        rowGrandTotals=grand_total_row,
+        colGrandTotals=grand_total_column,
         multipleFieldFilters=False,
+        rowHeaderCaption=row_header_caption,
+        colHeaderCaption=column_header_caption,
         location=Location(
-            ref=result_ref,
+            ref=f"{table_left}{table_top}:{table_right}{table_top + report.height - 1}",
             firstHeaderRow=1,
-            firstDataRow=first_data_row,
-            firstDataCol=1,
+            firstDataRow=report.header_rows,
+            firstDataCol=report.label_columns,
+            rowPageCount=len(page_fields) or None,
+            colPageCount=1 if page_fields else None,
         ),
         pivotFields=pivot_fields,
-        rowFields=[RowColField(x=row_idx)],
-        rowItems=row_items,
-        colFields=col_fields,
-        colItems=col_items,
+        rowFields=row_field_refs,
+        rowItems=[_axis_item(line) for line in row_lines],
+        colFields=col_field_refs,
+        colItems=[_axis_item(line) for line in col_lines],
+        pageFields=[
+            PageField(fld=field.index, item=field.selected, hier=-1) for field in page_fields
+        ],
         dataFields=[
-            DataField(
-                name=f"{_AGGREGATION_LABELS[aggregation]} of {value}",
-                fld=value_idx,
-                subtotal=aggregation,
+            PivotDataField(
+                name=field.caption,
+                fld=field.index,
+                subtotal=field.aggregation,
+                showDataAs=field.show_as,
                 baseField=0,
                 baseItem=0,
+                numFmtId=_number_format_id(wb, number_format),
             )
+            for field, number_format in zip(data_fields, value_formats)
         ],
         pivotTableStyleInfo=PivotTableStyle(
             name=style,
             showRowHeaders=True,
             showColHeaders=True,
-            showRowStripes=False,
-            showColStripes=False,
+            showRowStripes=show_row_stripes,
+            showColStripes=show_column_stripes,
             showLastColumn=False,
         ),
     )
@@ -292,78 +601,73 @@ def add_pivot_table(
     return pivot
 
 
-def _resolve_source(target_ws, source) -> _Source:
-    if isinstance(source, tuple):
-        if len(source) != 2:
-            raise PivotBuildError("source tuple must be (worksheet, range)")
-        source_ws, ref = source
-    elif isinstance(source, str):
-        if "!" in source:
-            sheet_token, ref = source.rsplit("!", 1)
-            if sheet_token.startswith("'") and sheet_token.endswith("'"):
-                sheet_name = sheet_token[1:-1].replace("''", "'")
-            else:
-                sheet_name = sheet_token
-            try:
-                source_ws = target_ws.parent[sheet_name]
-            except KeyError as exc:
-                raise PivotBuildError(f"source worksheet does not exist: {sheet_name}") from exc
-        else:
-            source_ws, ref = target_ws, source
-    else:
-        raise PivotBuildError("source must be a range string or (worksheet, range)")
-
-    if not isinstance(source_ws, Worksheet) or source_ws.parent is not target_ws.parent:
-        raise PivotBuildError("source worksheet must belong to the same workbook as the target")
-    if not isinstance(ref, str):
-        raise PivotBuildError("source range must be a string")
-    ref = ref.replace("$", "")
-    try:
-        min_col, min_row, max_col, max_row = range_boundaries(ref)
-    except ValueError as exc:
-        raise PivotBuildError(f"invalid source range: {ref}") from exc
-    if None in (min_col, min_row, max_col, max_row):
-        raise PivotBuildError("source must be a bounded rectangular range")
-    if not (1 <= min_col <= max_col <= 16384 and 1 <= min_row <= max_row <= 1048576):
-        raise PivotBuildError("source range must be ordered and within Excel worksheet limits")
-    return _Source(source_ws, ref, min_col, min_row, max_col, max_row)
+# --- arguments -------------------------------------------------------------
 
 
-def _read_source(source: _Source) -> tuple[list[str], list[list[Any]]]:
-    rows = list(
-        source.worksheet.iter_rows(
-            min_row=source.min_row,
-            max_row=source.max_row,
-            min_col=source.min_col,
-            max_col=source.max_col,
-            values_only=False,
+def _axis_argument(single_name, single, plural_name, plural) -> list[Field]:
+    if single is not None and plural is not None:
+        raise PivotBuildError(f"use either {single_name} or {plural_name}, not both")
+    if single is not None:
+        return [as_field(single, single_name)]
+    return as_field_list(plural, plural_name)
+
+
+def _value_argument(value, values, aggregation) -> list[Value]:
+    if value is not None and values is not None:
+        raise PivotBuildError("use either value or values, not both")
+    if aggregation is not None and (
+        not isinstance(aggregation, str) or aggregation not in AGGREGATIONS
+    ):
+        raise PivotBuildError(f"aggregation must be one of: {', '.join(AGGREGATIONS)}")
+    if value is not None:
+        if isinstance(value, str):
+            return [Value(value, aggregation or "sum")]
+        if aggregation is not None:
+            raise PivotBuildError("aggregation applies only when value is a field name")
+        return [as_value(value)]
+    if aggregation is not None and values is not None:
+        raise PivotBuildError(
+            "aggregation applies to value=...; give each entry of values its own aggregation"
         )
-    )
-    if not rows:
-        raise PivotBuildError("source range is empty")
-    raw_headers = [cell.value for cell in rows[0]]
-    if any(value is None or str(value).strip() == "" for value in raw_headers):
-        raise PivotBuildError("every source column must have a non-empty header")
-    headers = [str(value) for value in raw_headers]
-    if len(set(headers)) != len(headers):
-        raise PivotBuildError("source headers must be unique")
-    records = []
-    for cells in rows[1:]:
-        record = []
-        for cell in cells:
-            value = cell.value
-            location = f"{source.worksheet.title}!{cell.coordinate}"
-            if cell.data_type in {"f", "e"}:
-                raise PivotBuildError(f"formulas and Excel errors are unsupported in source cell {location}; use literal or cached values")
-            if _is_number(value) and not isfinite(value):
-                raise PivotBuildError(f"source cell {location} must contain a finite number")
-            if isinstance(value, datetime) and value.tzinfo is not None:
-                raise PivotBuildError(f"source cell {location} must contain a timezone-naive datetime")
-            if value is not None and not isinstance(value, (str, bool, date)) and not _is_number(value):
-                raise PivotBuildError(f"unsupported source value type in {location}: {type(value).__name__}")
-            record.append(value)
-        records.append(record)
-    return headers, records
+    return as_value_list(values)
+
+
+def _resolve_values(value_specs, field_index, headers, records) -> list[DataField]:
+    captions = [spec.caption for spec in value_specs]
+    folded = [fold_text(caption) for caption in captions]
+    for caption in captions:
+        if folded.count(fold_text(caption)) > 1:
+            raise PivotBuildError(
+                f"value field caption {caption!r} is used more than once; set Value(name=...)"
+            )
+    header_names = {fold_text(header) for header in headers}
+    slots: dict[int, int] = {}
+    resolved = []
+    for spec in value_specs:
+        if fold_text(spec.caption) in header_names:
+            raise PivotBuildError(
+                f"value field caption {spec.caption!r} must differ from the source field names"
+            )
+        idx = field_index[spec.field]
+        _validate_values(records, idx, spec.aggregation, spec.field)
+        resolved.append(
+            DataField(
+                caption=spec.caption,
+                index=idx,
+                aggregation=spec.aggregation,
+                show_as=spec.show_as,
+                number_format=spec.number_format,
+                slot=slots.setdefault(idx, len(slots)),
+            )
+        )
+    return resolved
+
+
+def _slot_sources(data_fields) -> list[int]:
+    sources: dict[int, int] = {}
+    for field in data_fields:
+        sources[field.slot] = field.index
+    return [sources[slot] for slot in range(len(sources))]
 
 
 def _validate_name(workbook, name: str) -> None:
@@ -379,195 +683,103 @@ def _validate_name(workbook, name: str) -> None:
 
 
 def _validate_values(records, value_idx, aggregation, field_name):
-    if aggregation in {"count"}:
+    if aggregation in COUNTING_AGGREGATIONS:
         return
-    nonblank = [row[value_idx] for row in records if row[value_idx] is not None]
-    if aggregation == "countNums":
+    for record in records:
+        value = record[value_idx]
+        if value is not None and not is_number(value):
+            raise PivotBuildError(
+                f"{aggregation} requires numeric values in {field_name!r}; found {value!r}"
+            )
+
+
+def _apply_visibility(field: AxisField, spec: Field, axis: str) -> None:
+    lookup = {item.key: position for position, item in enumerate(field.items)}
+
+    def position_of(value: Any) -> int:
+        scalar = value is None or isinstance(value, (str, bool, date, datetime)) or is_number(value)
+        try:
+            position = lookup.get(cache_key(value)) if scalar else None
+        except OverflowError:  # an int too large to be an Excel number
+            position = None
+        if position is None:
+            raise PivotBuildError(f"field {field.name!r} has no item {value!r}")
+        if field.items[position].placeholder:
+            raise PivotBuildError(f"field {field.name!r} has no item {value!r}")
+        return position
+
+    if spec.selected is not ALL:
+        field.selected = position_of(spec.selected)
         return
-    invalid = [value for value in nonblank if not _is_number(value)]
-    if invalid:
-        raise PivotBuildError(
-            f"{aggregation} requires numeric values in {field_name!r}; "
-            f"found {invalid[0]!r}"
-        )
+    if spec.items is not None:
+        keep = {position_of(value) for value in spec.items}
+        for position, item in enumerate(field.items):
+            item.hidden = position not in keep and not item.placeholder
+    elif spec.hide:
+        for value in spec.hide:
+            field.items[position_of(value)].hidden = True
+    if not any(item.hidden for item in field.items):
+        return
+    if all(item.hidden or item.placeholder for item in field.items):
+        raise PivotBuildError(f"field {field.name!r} must keep at least one item visible")
+    if axis == "filter":
+        field.multiple = True
 
 
-def _is_number(value: Any) -> bool:
-    return isinstance(value, Real) and not isinstance(value, bool)
+def _visible_positions(field: AxisField) -> set[int]:
+    if field.selected is not None:
+        return {field.selected}
+    return {position for position, item in enumerate(field.items) if not item.hidden}
 
 
-def _ordered_unique(values: Iterable[Any]) -> list[Any]:
-    result = {}
-    for value in values:
-        result.setdefault(_cache_key(value), value)
-    return list(result.values())
+# --- OOXML pieces ----------------------------------------------------------
 
 
-def _cache_key(value: Any) -> tuple:
-    """Use the same OOXML identity for cache indices and displayed groups.
-
-    Numbers share one category, as do dates and datetimes. Booleans remain
-    distinct from numbers even though Python considers True == 1.
-    """
-    if value is None:
-        return ("m", None)
-    if isinstance(value, bool):
-        return ("b", value)
-    if _is_number(value):
-        return ("n", float(value))
-    if isinstance(value, (date, datetime)):
-        return ("d", _as_datetime(value))
-    return ("s", value)
+def _number_format_id(workbook, number_format: str | None) -> int | None:
+    if not number_format:
+        return None
+    builtin = builtin_format_id(number_format)
+    if builtin is not None:
+        return builtin
+    return workbook._number_formats.add(number_format) + BUILTIN_FORMATS_MAX_SIZE
 
 
-def _build_field_cache(values: list[Any], *, categorical: bool) -> _FieldCache:
-    if not categorical and all(value is None or _is_number(value) for value in values):
-        numbers = [float(value) for value in values if value is not None]
-        return _FieldCache(
-            SharedItems(
-                _fields=(),
-                containsInteger=bool(numbers) and all(number.is_integer() for number in numbers),
-                containsNumber=bool(numbers),
-                containsSemiMixedTypes=False,
-                containsString=False,
-                minValue=min(numbers) if numbers else None,
-                maxValue=max(numbers) if numbers else None,
-            ),
-            None,
-        )
-
-    unique = _ordered_unique(values)
-    fields = [_pivot_value(value) for value in unique]
-    lookup = {_cache_key(value): idx for idx, value in enumerate(unique)}
-    indices = tuple(lookup[_cache_key(value)] for value in values)
-    types = {_cache_key(value)[0] for value in unique if value is not None}
-    has_blank = any(value is None for value in unique)
-    numeric = [float(value) for value in unique if _is_number(value)]
-    dates = [_as_datetime(value) for value in unique if isinstance(value, (date, datetime))]
-    shared_kwargs = {"_fields": fields}
-    # Excel emits no redundant type flags for a pure string cache. For numeric
-    # caches it emits only the numeric characteristics below. Keeping the XML
-    # close to Excel's own output avoids a cache-repair pass on open.
-    if types == {"n"} and not has_blank:
-        shared_kwargs.update(
-            containsInteger=bool(numeric) and all(number.is_integer() for number in numeric),
-            containsNumber=True,
-            containsSemiMixedTypes=False,
-            containsString=False,
-            minValue=min(numeric) if numeric else None,
-            maxValue=max(numeric) if numeric else None,
-        )
-    elif types == {"d"} and not has_blank:
-        shared_kwargs.update(
-            containsDate=True,
-            containsNonDate=False,
-            containsSemiMixedTypes=False,
-            containsString=False,
-            minDate=min(dates),
-            maxDate=max(dates),
-        )
-    elif len(types) > 1 or has_blank:
-        shared_kwargs.update(
-            containsBlank=has_blank,
-            containsDate=bool(dates),
-            containsInteger=bool(numeric) and all(number.is_integer() for number in numeric),
-            containsMixedTypes=len(types) > 1,
-            containsNonDate=any(
-                not isinstance(value, (date, datetime))
-                for value in unique
-                if value is not None
-            ),
-            containsNumber=bool(numeric),
-            # Office requires this for text, blank, boolean, or error items.
-            containsSemiMixedTypes=any(
-                value is None or isinstance(value, (str, bool)) for value in unique
-            ),
-            containsString=any(isinstance(value, (str, bool)) for value in unique),
-            # OOXML date bounds must not be mixed with numeric bounds.
-            minValue=min(numeric) if numeric and not dates else None,
-            maxValue=max(numeric) if numeric and not dates else None,
-            minDate=min(dates) if dates and not numeric else None,
-            maxDate=max(dates) if dates and not numeric else None,
-        )
-    if dates and numeric:
-        # Excel's native mixed date/number caches retain both <d> and <n>
-        # items, and omit numeric type flags. Numeric flags are invalid here
-        # because the field also carries date items.
-        shared_kwargs.pop("containsNumber", None)
-        shared_kwargs.pop("containsInteger", None)
-    if any(isinstance(value, str) and len(value) > 255 for value in unique):
-        shared_kwargs["longText"] = True
-    return _FieldCache(SharedItems(**shared_kwargs), indices)
+def _field_items(field: AxisField) -> list[FieldItem]:
+    items = [
+        FieldItem(x=item.x, h=True if item.hidden else None) for item in field.items
+    ]
+    if field.subtotal:
+        items.append(FieldItem(t="default"))
+    return items
 
 
-def _pivot_value(value: Any):
-    if value is None:
-        return Missing()
-    if isinstance(value, bool):
-        return Boolean(v=value)
-    if isinstance(value, datetime):
-        return DateTimeField(v=value)
-    if isinstance(value, date):
-        return DateTimeField(v=_as_datetime(value))
-    if _is_number(value):
-        return Number(v=float(value))
-    return Text(v=str(value))
-
-
-def _as_datetime(value: date | datetime) -> datetime:
-    if isinstance(value, datetime):
-        return value
-    return datetime(value.year, value.month, value.day)
-
-
-def _build_cache_records(records, field_caches, value_idx):
-    output = []
-    for row_number, record in enumerate(records):
-        fields = []
-        for idx, value in enumerate(record):
-            cache = field_caches[idx]
-            if cache.indices is not None:
-                fields.append(Index(v=cache.indices[row_number]))
-            else:
-                fields.append(_pivot_value(value))
-        output.append(Record(_fields=fields))
-    return output
-
-
-def _field_items(field_cache: _FieldCache):
-    if field_cache.indices is None:
-        return [FieldItem(t="default")]
-    count = field_cache.shared_items.count
-    return [FieldItem(x=idx) for idx in range(count)] + [FieldItem(t="default")]
-
-
-def _axis_items(indices: list[int]) -> list[RowColItem]:
-    """Encode axis item zero using OOXML's omitted-value default.
+def _axis_item(line) -> RowColItem:
+    """Encode member zero using OOXML's omitted-value default.
 
     Excel writes the first member as ``<i><x/></i>`` and grand totals as
     ``<i t="grand"><x/></i>``.  A literal ``v="0"`` is semantically similar
     but was one of the structures Excel normalized while repairing v0.1.
     """
-    items = [
-        RowColItem(x=[Index(v=None if idx == 0 else idx)])
-        for idx in indices
-    ]
-    items.append(RowColItem(t="grand", x=[Index(v=None)]))
-    return items
+    kind = {GRAND: "grand", SUBTOTAL: "default"}.get(line.kind, "data")
+    return RowColItem(
+        t=kind,
+        r=line.r,
+        i=line.data or 0,
+        x=[Index(v=None if member == 0 else member) for member in line.x],
+    )
 
 
-def _key_indices(field_cache: _FieldCache, keys: list[Any]) -> list[int]:
-    if field_cache.indices is None:
-        raise AssertionError("axis field did not receive a shared-item cache")
-    values = [_value_from_pivot(item) for item in field_cache.shared_items._fields]
-    lookup = {_cache_key(value): idx for idx, value in enumerate(values)}
-    return [lookup[_cache_key(key)] for key in keys]
-
-
-def _value_from_pivot(item):
-    if isinstance(item, Missing):
-        return None
-    return item.v
+def _auto_sort_scope(data_index: int) -> AutoSortScope:
+    return AutoSortScope(
+        pivotArea=PivotArea(
+            dataOnly=False,
+            outline=False,
+            fieldPosition=0,
+            references=[
+                Reference(field=_DATA_REFERENCE, selected=False, x=[Index(v=data_index)])
+            ],
+        )
+    )
 
 
 def _next_cache_id(workbook) -> int:
@@ -582,135 +794,83 @@ def _next_cache_id(workbook) -> int:
     return max(ids, default=0) + 1
 
 
-def _aggregate(values: list[Any], aggregation: str):
-    present = [value for value in values if value is not None]
-    if aggregation == "count":
-        return len(present)
-    if aggregation == "countNums":
-        return sum(_is_number(value) for value in present)
-    numeric = [float(value) for value in present]
-    if aggregation == "sum":
-        return sum(numeric)
-    if not numeric:
-        return None
-    if aggregation == "average":
-        return sum(numeric) / len(numeric)
-    if aggregation == "min":
-        return min(numeric)
-    if aggregation == "max":
-        return max(numeric)
-    raise AssertionError(f"unhandled aggregation {aggregation}")
+# --- worksheet output ------------------------------------------------------
 
 
-def _render_result(
-    ws,
-    destination,
-    row_name,
-    column_name,
-    value_name,
-    aggregation,
-    records,
-    row_idx,
-    col_idx,
-    value_idx,
-    row_keys,
-    col_keys,
-):
-    min_col, min_row = _destination_cell(destination)
-
-    groups = defaultdict(list)
-    column_values = defaultdict(list)
-    for record in records:
-        key = (record[row_idx], record[col_idx] if col_idx is not None else None)
-        groups[_hashable_key(key)].append(record[value_idx])
-        if col_idx is not None:
-            column_values[_cache_key(record[col_idx])].append(record[value_idx])
-
-    height = len(row_keys) + (3 if column_name else 2)
-    width = (len(col_keys) + 2) if column_name else 2
-    _ensure_blank(ws, min_row, min_col, height, width)
-
+def _render(ws, report, *, left, top, table_top, page_fields, value_formats):
     header_fill = PatternFill("solid", fgColor="D9EAF7")
     total_fill = PatternFill("solid", fgColor="E2F0D9")
     bold = Font(bold=True)
 
-    if column_name:
-        ws.cell(
-            min_row,
-            min_col,
-            f"{_AGGREGATION_LABELS[aggregation]} of {value_name}",
-        )
-        _write_label(ws, min_row, min_col + 1, column_name)
-        label_row = min_row + 1
-        _write_label(ws, label_row, min_col, row_name)
-        for offset, key in enumerate(col_keys, 1):
-            _write_label(ws, label_row, min_col + offset, _display_key(key))
-        ws.cell(label_row, min_col + len(col_keys) + 1, "Grand Total")
-    else:
-        label_row = min_row
-        _write_label(ws, min_row, min_col, row_name)
-        ws.cell(
-            min_row,
-            min_col + 1,
-            f"{_AGGREGATION_LABELS[aggregation]} of {value_name}",
-        )
+    for offset, field in enumerate(page_fields):
+        _write_label(ws, top + offset, left, field.name)
+        caption = _page_caption(field)
+        selected = _write_label(ws, top + offset, left + 1, caption)
+        if field.number_format and isinstance(caption, (date, datetime)):
+            selected.number_format = field.number_format
+        ws.cell(top + offset, left).font = bold
 
-    for header_row in range(min_row, label_row + 1):
-        for col in range(min_col, min_col + width):
-            ws.cell(header_row, col).font = bold
-            ws.cell(header_row, col).fill = header_fill
-
-    for row_offset, row_key in enumerate(row_keys, 1):
-        out_row = label_row + row_offset
-        _write_label(ws, out_row, min_col, _display_key(row_key))
-        if column_name:
-            all_values = []
-            for col_offset, col_key in enumerate(col_keys, 1):
-                values = groups.get(_hashable_key((row_key, col_key)), [])
-                all_values.extend(values)
-                ws.cell(out_row, min_col + col_offset, _aggregate(values, aggregation))
-            ws.cell(out_row, min_col + len(col_keys) + 1, _aggregate(all_values, aggregation))
+    for (row, column), value in report.cells.items():
+        cell_row, cell_column = table_top + row, left + column
+        data = report.value_cells.get((row, column))
+        if data is None or (isinstance(value, str) and (row, column) in report.missing_cells):
+            cell = _write_label(ws, cell_row, cell_column, value)
         else:
-            values = groups.get(_hashable_key((row_key, None)), [])
-            ws.cell(out_row, min_col + 1, _aggregate(values, aggregation))
+            cell = ws.cell(cell_row, cell_column, value)
+        if data is not None and value_formats[data] and not isinstance(value, str):
+            cell.number_format = value_formats[data]
+        field = report.item_cells.get((row, column))
+        if field is not None and field.number_format and isinstance(value, (date, datetime)):
+            cell.number_format = field.number_format
 
-    total_row = label_row + len(row_keys) + 1
-    ws.cell(total_row, min_col, "Grand Total")
-    if column_name:
-        all_values = []
-        for col_offset, col_key in enumerate(col_keys, 1):
-            values = column_values[_cache_key(col_key)]
-            all_values.extend(values)
-            ws.cell(total_row, min_col + col_offset, _aggregate(values, aggregation))
-        ws.cell(total_row, min_col + len(col_keys) + 1, _aggregate(all_values, aggregation))
-    else:
-        ws.cell(total_row, min_col + 1, _aggregate([r[value_idx] for r in records], aggregation))
+    def paint(row, font, fill=None):
+        for column in range(left, left + report.width):
+            cell = ws.cell(table_top + row, column)
+            cell.font = font
+            if fill is not None:
+                cell.fill = fill
 
-    for col in range(min_col, min_col + width):
-        ws.cell(total_row, col).font = bold
-        ws.cell(total_row, col).fill = total_fill
+    for row in range(report.header_rows):
+        paint(row, bold, header_fill)
+    for row in report.total_rows:
+        paint(row, bold)
+    for row in report.grand_rows:
+        paint(row, bold, total_fill)
 
     # Pivot labels such as "Sum of Revenue" and "Grand Total" should be
     # visible before Excel performs its own refresh/autofit pass.
-    for col in range(min_col, min_col + width):
-        contents = [ws.cell(row, col).value for row in range(min_row, total_row + 1)]
-        natural_width = max((len(str(value)) for value in contents if value is not None), default=8) + 2
-        ws.column_dimensions[get_column_letter(col)].width = min(max(natural_width, 10), 22)
+    longest: dict[int, int] = {}
+    for (row, column), value in report.cells.items():
+        longest[column] = max(longest.get(column, 0), len(str(value)))
+    for offset, field in enumerate(page_fields):
+        longest[0] = max(longest.get(0, 0), len(field.name))
+        longest[1] = max(longest.get(1, 0), len(str(_page_caption(field))))
+    for column in range(max(report.width, 2 if page_fields else 0)):
+        natural_width = longest.get(column, 6) + 2
+        letter = get_column_letter(left + column)
+        wanted = min(max(natural_width, 10), 22)
+        # Never narrow a column another report or the user already widened.
+        dimension = ws.column_dimensions.get(letter)
+        if dimension is None or dimension.width is None or dimension.width < wanted:
+            ws.column_dimensions[letter].width = wanted
 
-    return (
-        f"{get_column_letter(min_col)}{min_row}:"
-        f"{get_column_letter(min_col + width - 1)}{total_row}"
-    )
 
-
-def _hashable_key(key):
-    return tuple(_cache_key(value) for value in key)
+def _page_caption(field: AxisField):
+    if field.selected is not None:
+        return field.items[field.selected].label
+    if not field.multiple:
+        return "(All)"
+    visible = [item for item in field.items if not item.hidden and not item.placeholder]
+    if len(visible) == 1:
+        return visible[0].label
+    return "(Multiple Items)"
 
 
 def _write_label(ws, row, col, value):
     cell = ws.cell(row, col, value)
     if isinstance(value, str):
         cell.data_type = "s"
+    return cell
 
 
 def _destination_cell(destination):
@@ -727,10 +887,6 @@ def _destination_cell(destination):
     return min_col, min_row
 
 
-def _display_key(value):
-    return "(blank)" if value is None else value
-
-
 def _ensure_blank(ws, min_row, min_col, height, width):
     max_row, max_col = min_row + height - 1, min_col + width - 1
     if max_row > 1048576 or max_col > 16384:
@@ -740,12 +896,25 @@ def _ensure_blank(ws, min_row, min_col, height, width):
                 or max_row < merged.min_row or min_row > merged.max_row):
             raise PivotBuildError(f"PivotTable output overlaps merged cells: {merged}")
     occupied = []
-    for row in range(min_row, min_row + height):
-        for col in range(min_col, min_col + width):
-            cell = ws._cells.get((row, col))
-            if cell is not None and cell.value is not None:
-                occupied.append(cell.coordinate)
+    if height * width <= len(ws._cells):
+        candidates = (
+            ws._cells.get((row, col))
+            for row in range(min_row, min_row + height)
+            for col in range(min_col, min_col + width)
+        )
+    else:
+        candidates = (
+            cell
+            for (row, col), cell in ws._cells.items()
+            if min_row <= row <= max_row and min_col <= col <= max_col
+        )
+    for cell in candidates:
+        if cell is not None and cell.value is not None:
+            occupied.append(cell.coordinate)
     if occupied:
         raise PivotBuildError(
-            "PivotTable output would overwrite non-empty cells: " + ", ".join(occupied[:5])
+            "PivotTable output would overwrite non-empty cells: " + ", ".join(sorted(occupied)[:5])
         )
+
+
+__all__ = ["PivotBuildError", "add_pivot_table", "DIV0"]

@@ -2,7 +2,70 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## Unreleased (0.3.0)
+
+### Added
+
+- Any number of row and column fields (`rows=`, `columns=`), several value
+  fields (`values=`) on columns or rows (`values_on=`), and report filters
+  (`filters=`) with one, several, or all items selected.
+- `Field` and `Value` descriptions: per-field sorting (by label or by a value),
+  hidden/visible items, subtotals, custom value captions, number formats, and
+  "show values as" percentages of the grand total, row, or column.
+- Compact and outline layouts next to the tabular one; subtotal position;
+  grand totals for rows and columns can be switched off; custom captions for
+  the headers, the grand total, and empty cells; style and banding options.
+- Date grouping by years, quarters, months, and days, and number grouping with
+  `NumberGroup`, including the grouped cache fields Excel creates.
+- `product`, `stdDev`, `stdDevp`, `var`, and `varp` aggregations.
+- Worksheet tables and defined names as sources.
+- A catalogue of 103 PivotTable configurations verified against desktop Excel,
+  an Excel oracle (`tests/excel_oracle.py`) with random-configuration fuzzing,
+  and an offline test that compares the package with Excel's recorded answers.
+
+### Changed
+
+- Cells without source records are now empty for `sum`, `count`, and
+  `countNums` too, which is what Excel shows; 0.2 wrote `0`.
+- A source field may be used on an axis and in the values at the same time.
+- Value captions must differ from the source field names (Excel's rule) and
+  from the names of generated group fields such as `Years (Date)`.
+- Header cells holding a formula or an Excel error are rejected like data cells.
+- Numbers beyond ±9.99999999999999E+307 are rejected: Excel opens such a
+  worksheet but refuses a PivotTable cache built from it.
+- Sums, products, variances, and percentages that overflow are written as
+  `#NUM!`, as Excel shows them, instead of `inf`/`nan`.
+- `NumberGroup` bounds beyond Excel's number range are rejected.
+- A percentage of a row, column, or grand total without any number is
+  `#DIV/0!`, as in Excel, instead of an empty cell.
+- Sorting by a value counts empty cells as 0 and puts errors last, as Excel does.
+- Column widths are only increased, never reduced.
+- The builder is split into `spec`, `source`, `cache`, `aggregate`, `layout`,
+  and `builder` modules; `openpyxl_pivots.builder._build_field_cache` and
+  `_cache_key` remain as aliases.
+
+### Fixed
+
+- Text items that differ only by case (`north`, `North`) are one item, as in
+  Excel. Writing them as separate shared items produced workbooks that Excel
+  refused to open. Source headers are compared the same way.
+- Boolean item labels are written as the text `TRUE`/`FALSE` Excel shows.
+- Sorting a field with dates before 1970 no longer fails on Windows.
+- `hide`, `items`, and `selected` find the items of a date-grouped field
+  (`Field("Date", group="months", hide=["Jan"])`).
+- With explicit `NumberGroup` bounds, the `<start` and `>end` items that hold
+  out-of-range values can be hidden or selected and respect `items=[...]`.
+- `filters={"name": ...}` works for a source column called `name`.
+- Defined names pointing at a sheet with an apostrophe in its title resolve.
+- Broken table definitions, extreme number-group ranges, and Python integers
+  too large for a float raise `PivotBuildError` instead of leaking other
+  exception types.
+- A `missing_caption` spelled like an error (`"#DIV/0!"`) no longer turns real
+  error cells into text; a selected date in a report filter keeps the source
+  number format.
+- The source is read in one streaming pass and each column is indexed once.
+
+### Earlier unreleased changes
 
 - Keep independent pivot caches distinct across repeated openpyxl save/load
   cycles by recording per-pivot builder provenance in `refreshedBy`.
