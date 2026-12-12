@@ -1,9 +1,19 @@
-"""Experimental PivotTable creation for openpyxl."""
+"""Native PivotTable creation for openpyxl."""
 
-from .builder import PivotBuildError, add_pivot_table
+from .builder import add_pivot_table
+from .errors import PivotBuildError
+from .spec import ALL, Field, NumberGroup, Value
 
-__all__ = ["PivotBuildError", "add_pivot_table", "install"]
-__version__ = "0.2.2"
+__all__ = [
+    "ALL",
+    "Field",
+    "NumberGroup",
+    "PivotBuildError",
+    "Value",
+    "add_pivot_table",
+    "install",
+]
+__version__ = "0.3.0"
 
 
 def install():

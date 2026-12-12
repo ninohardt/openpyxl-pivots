@@ -8,35 +8,97 @@ python -m unittest discover -s tests -v
 pytest
 ```
 
-The tests assert semantic XML attributes, cache record indices, package
-relationship targets, and materialized aggregates with independently specified
-expected results. They cover save/load/save cycles with multiple independent
-pivots, including adding a pivot after loading. CI tests Python 3.9–3.13 with
-both stdlib XML and lxml, then installs and tests the wheel and sdist.
+The suite has four layers:
+
+- `test_excel_reference.py` builds every configuration in `tests/cases.py` and
+  compares the report cells, the PivotTable location, the row/column items, and
+  the field items with what desktop Excel recorded for the same configuration
+  in `tests/fixtures/excel_reference.json`. It also checks that nothing is
+  written outside the report and that each case survives an openpyxl
+  load/save round trip. This runs everywhere; it needs neither Windows nor Excel.
+- `test_features.py` spells out hand-checked reports for each feature, so the
+  expected behaviour can be read without the fixture.
+- `test_validation.py` checks every rejected argument and that a rejected call
+  leaves the worksheet, the workbook's number formats, and the pivot list
+  untouched.
+- `test_internals.py`, `test_builder.py`, `test_regressions.py`, and
+  `test_package.py` cover aggregation maths, Excel's item identity and sort
+  order, grouping labels, cache XML attributes, package relationships, and
+  save/load/save cycles with several pivots.
+
+CI tests Python 3.9–3.13 with both stdlib XML and lxml, then installs and tests
+the wheel and sdist.
 
 The cache comparison test bounds equality operations instead of wall-clock time
 to catch the quadratic algorithm without a machine-dependent timing threshold.
 
-## Desktop Excel (opt-in)
+## Desktop Excel
 
-On Windows with desktop Excel installed, run in PowerShell:
+### The oracle
+
+`tests/excel_oracle.py` asks a real Excel what a generated PivotTable should
+look like. On Windows with desktop Excel installed:
 
 ```powershell
-python -m pip install -e . pywin32
+python -m pip install -e ".[dev]" pywin32
+python tests/excel_oracle.py                      # every catalogue case
+python tests/excel_oracle.py compact_two_rows --show
+python tests/excel_oracle.py --fuzz 60 --seed 1   # random configurations
+python tests/excel_oracle.py --write              # re-record the fixture
+```
+
+For each case the workbook is saved with `refresh_on_load=False`, so Excel
+first shows exactly the cells this package wrote. The oracle then requires that
+
+1. Excel opens the file with a normal load (no repair) and finds the PivotTable;
+2. the report range and every cell are identical before and after
+   `RefreshTable()` - whatever the package wrote is what Excel computes;
+3. after Excel saves the workbook, its own `pivotTableDefinition` has the same
+   location, row/column/page/data fields, row and column items, and field items
+   (including hidden ones) as the one this package wrote.
+
+`--write` stores Excel's refreshed cells and saved definition as the fixture,
+and refuses to do so while any case differs. Re-record the fixture whenever a
+case is added or its expected output changes, and mention the Excel version and
+build in the pull request (they are printed and stored in the fixture).
+
+It launches a separate, hidden Excel instance that is quit even if a case
+fails. No user workbooks are opened.
+
+### Opt-in test
+
+```powershell
 $env:OPENPYXL_PIVOTS_EXCEL = "1"
 python -m unittest discover -s tests -p test_excel.py -v
 ```
 
-This launches a separate Excel instance and generates ten synthetic workbooks:
-text, integer, fractional number, boolean, and date fields with blanks, on both
-axes. Each file must open with normal load (no repair fallback), keep its native
-pivot and expected grand total before and after refresh, and save without a
-`repairLoad` marker. The Excel version/build is printed. The process quits even
-if a test fails. No user workbooks are opened.
+This runs the whole catalogue plus 25 random configurations through the oracle
+(`OPENPYXL_PIVOTS_EXCEL_FUZZ` and `OPENPYXL_PIVOTS_EXCEL_SEED` change the
+batch). It is skipped unless explicitly enabled.
 
-The test is skipped unless explicitly enabled; a green ordinary CI run is **not**
-desktop Excel validation. This smoke test is also not exhaustive: manually
-check repair dialogs/logs and the full visible layout in supported Excel versions.
+### What this does and does not show
+
+The fixture was recorded with Excel 16.0 build 20326 (English, Windows); the
+latest fuzz runs (four of 60 configurations) matched Excel completely. An
+earlier run found one mismatch, a percentage of a blank total, which is now a
+catalogue case. A green
+ordinary CI run means "still identical to that recording", not "validated in
+your Excel". Known gaps:
+
+- Sorting depends on the user's locale and custom lists; the package assumes
+  Excel's English month and weekday lists and an approximation of the Windows
+  word sort. A field mixing names from several custom lists (`Mon` and `Jan`)
+  is ordered by Excel in a way that is not reproduced.
+- A field sorted by a value keeps items with equal values in label order.
+  Excel arranges such ties in an order that depends on what it sorted before
+  (two refreshes of the same file can differ from a fresh sort), so a refresh
+  may move them. The catalogue therefore sorts by values without ties.
+- Numbers of magnitude 1e308 and above are rejected. Excel opens a worksheet
+  holding them, turns the largest into errors, and refuses some PivotTable
+  caches that contain them.
+- Number-like captions for empty cells are converted the way this Excel build
+  does it (observed for whole numbers from -32000 to 32767).
+- Only the visible structure is compared, not styles or column widths.
 
 ## Benchmark
 
@@ -51,6 +113,10 @@ Use the same script, runtime, arguments, and machine for both revisions.
 
 This is synthetic data, not the previously reported 35,380-row survey dataset.
 Results should not be interpreted as a speedup guarantee for that dataset.
+
+The feature work in 0.3.0 kept this workload on par with the previous code
+(0.26 s versus 0.30 s to build 2,000 rows, 5.8 s versus 5.9 s for 35,380 rows,
+same machine, Python 3.12.9; saving is unchanged at 0.6 s and 10.9 s). The table below is the earlier comparison.
 
 Measured locally on Python 3.12.13 / openpyxl 3.1.5, with 2,000 rows and 11
 columns (three repetitions, median):
