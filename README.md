@@ -6,15 +6,20 @@ Native creation of worksheet-backed PivotTables for openpyxl 3.1.5.
 API for creating them. `openpyxl-pivots` builds the required object graph and
 uses openpyxl's existing OOXML serializers and package writer.
 
-> [!NOTE]
-> This package is pre-1.0 (beta): the API may still evolve, and automated
+> **Note:** This package is pre-1.0 (beta): the API may still evolve, and automated
 > verification currently runs against desktop Excel on Windows (English).
 > Validate generated workbooks in the Excel versions and platforms your
 > application targets.
 
 ## Installation
 
-Directly from GitHub:
+From PyPI:
+
+```console
+python -m pip install openpyxl-pivots
+```
+
+The development version, directly from GitHub:
 
 ```console
 python -m pip install git+https://github.com/ninohardt/openpyxl-pivots.git
@@ -194,11 +199,11 @@ cache, so the PivotTable follows them when they grow.
 
 Every feature above is checked against desktop Excel, not only against the
 OOXML schema. A catalogue of 103 PivotTable configurations
-([`tests/cases.py`](tests/cases.py)) is opened in a hidden Excel instance:
+([`tests/cases.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/tests/cases.py)) is opened in a hidden Excel instance:
 the workbook must load without a repair, refreshing the PivotTable must not
 change a single cell, and the definition Excel saves afterwards must describe
 the same rows, columns, items, and location. Excel's answers are recorded in
-[`tests/fixtures/excel_reference.json`](tests/fixtures/excel_reference.json),
+[`tests/fixtures/excel_reference.json`](https://github.com/ninohardt/openpyxl-pivots/blob/main/tests/fixtures/excel_reference.json),
 and the ordinary test suite compares the package with that recording on every
 platform. Random field combinations are checked the same way on demand; the
 latest runs matched Excel in 240 of 240 random configurations.
@@ -206,7 +211,7 @@ latest runs matched Excel in 240 of 240 random configurations.
 The recording was made with Excel 16.0 (build 20326, English) on Windows. It is
 strong evidence for the catalogue, not a guarantee for every combination, data
 type, locale, or Excel version: keep validating generated files in the Excel
-versions your application targets. See [testing and benchmarks](docs/testing.md).
+versions your application targets. See [testing and benchmarks](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/testing.md).
 
 Construction keeps all source cells and cache records in memory, and rendering
 costs grow with the number of row groups times column groups. Profile
@@ -217,7 +222,7 @@ representative workloads before using this in a request/response path.
 `openpyxl-pivots` is maintained as a standalone companion package for
 `openpyxl`. Contributing PivotTable creation upstream to `openpyxl` remains
 desirable — a focused proposal for a smaller initial upstream API is in
-[`docs/upstream-proposal.md`](docs/upstream-proposal.md) — and in the meantime
+[`docs/upstream-proposal.md`](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/upstream-proposal.md) — and in the meantime
 this package provides a usable high-level builder on top of `openpyxl`.
 
 ## License

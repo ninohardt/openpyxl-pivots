@@ -12,3 +12,4 @@ upload/
 spreadsheet_qa.mjs
 *.xlsx
 *.zip
+.pypirc
