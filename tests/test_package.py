@@ -1,11 +1,14 @@
 """Verify the package graph after multiple writes and added PivotTables."""
 from io import BytesIO
+from pathlib import Path
 import posixpath
+import re
 import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
+import openpyxl_pivots
 from openpyxl_pivots import PivotBuildError, add_pivot_table, install
 from test_regressions import build, NS
 
@@ -13,6 +16,15 @@ RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 
 class PackageTests(unittest.TestCase):
+    def test_the_two_version_declarations_agree(self):
+        # pyproject.toml and __init__.py each state the version; the release
+        # workflow publishes the one in pyproject.toml.
+        pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        if not pyproject.exists():
+            self.skipTest("the tests are running without the project files")
+        declared = re.search(r'^version = "([^"]+)"$', pyproject.read_text(encoding="utf8"), re.M)
+        self.assertEqual(openpyxl_pivots.__version__, declared.group(1))
+
     def test_multiple_pivots_survive_repeated_saves_and_extension(self):
         wb, target, _ = build([("A", "X", 10), (None, "Y", 20)])
         add_pivot_table(target, source="Data!A1:C3", destination="F2", name="Second",
