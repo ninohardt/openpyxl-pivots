@@ -459,12 +459,14 @@ def date_group_field(part, base_index, start, end, group_items) -> FieldGroup:
     )
 
 
-def grouped_axis_field(index, name, group_items, positions, sort) -> AxisField:
+def grouped_axis_field(index, name, group_items, positions, sort, blank_group=None) -> AxisField:
     """Axis field whose items are the labels of a date or number grouping.
 
     A sorted group field is ordered by its labels as text, the way Excel does
     it: ``101-110`` before ``11-20``, the ``<`` and ``>`` range ends first,
     and only month names keep their calendar order (they are a custom list).
+    ``blank_group`` is the group that holds blank source cells, if any; ``None``
+    then names it in ``hide``, ``items`` and ``selected``.
     """
     order = sorted_order(list(group_items), sort)
     position_of = {group: position for position, group in enumerate(order)}
@@ -481,7 +483,7 @@ def grouped_axis_field(index, name, group_items, positions, sort) -> AxisField:
         )
         for group in order
     ]
-    return AxisField(
+    field = AxisField(
         index=index,
         name=name,
         items=items,
@@ -489,6 +491,9 @@ def grouped_axis_field(index, name, group_items, positions, sort) -> AxisField:
         sort=sort,
         group_items=list(group_items),
     )
+    if blank_group is not None:
+        field.extra["blank_position"] = position_of[blank_group]
+    return field
 
 
 def _format_number(number: float) -> str:
@@ -506,6 +511,8 @@ class NumberGrouping:
     auto_end: bool
     labels: list[str]
     positions: list[int]
+    #: The group that holds blank source cells, or None without blanks.
+    blank_group: int | None = None
 
     def field_group(self, base_index: int) -> FieldGroup:
         return FieldGroup(
@@ -523,12 +530,23 @@ class NumberGrouping:
 
 
 def number_grouping(values: Sequence[Any], group: NumberGroup, field_name: str) -> NumberGrouping:
-    """Reproduce the ranges Excel builds in its numeric Grouping dialog."""
-    if not values or any(not is_number(value) for value in values):
+    """Reproduce the ranges Excel builds in its numeric Grouping dialog.
+
+    Blank cells join the first group, as in Excel: with an explicit ``start``
+    it reads ``<start or (blank)``; with an automatic start (the smallest
+    number, so nothing falls below it) it is just ``(blank)``.
+    """
+    if any(value is not None and not is_number(value) for value in values):
         raise PivotBuildError(
-            f"field {field_name!r} can only be grouped by number when every value is a number"
+            f"field {field_name!r} can only be grouped by number when every value "
+            "is a number or blank"
         )
-    numbers = [float(value) for value in values]
+    numbers = [float(value) for value in values if value is not None]
+    if not numbers:
+        raise PivotBuildError(
+            f"field {field_name!r} can only be grouped by number when it holds a number"
+        )
+    has_blank = len(numbers) != len(values)
     start = float(group.start) if group.start is not None else min(numbers)
     end = float(group.end) if group.end is not None else max(numbers)
     interval = float(group.interval)
@@ -552,7 +570,12 @@ def number_grouping(values: Sequence[Any], group: NumberGroup, field_name: str) 
         and start.is_integer()
         and interval.is_integer()
     )
-    labels = [f"<{_format_number(start)}"]
+    if not has_blank:
+        labels = [f"<{_format_number(start)}"]
+    elif group.start is None:
+        labels = ["(blank)"]
+    else:
+        labels = [f"<{_format_number(start)} or (blank)"]
     for bucket in range(count):
         low = start + bucket * interval
         high = low + interval
@@ -563,12 +586,17 @@ def number_grouping(values: Sequence[Any], group: NumberGroup, field_name: str) 
         labels.append(f"{_format_number(low)}-{_format_number(high)}")
     labels.append(f">{_format_number(upper)}")
 
-    limit = max(upper, end)
     positions = []
-    for number in numbers:
+    for value in values:
+        if value is None:
+            positions.append(0)
+            continue
+        number = float(value)
         if number < start:
             positions.append(0)
-        elif number > limit or (number >= upper and number > end):
+        elif number > end:
+            # Excel: above an explicit end means the ">" item, even where the
+            # last range's label reaches further (">24" holds 21 for 4..15 by 10).
             positions.append(count + 1)
         else:
             positions.append(1 + min(count - 1, floor(round((number - start) / interval, 9))))
@@ -580,4 +608,5 @@ def number_grouping(values: Sequence[Any], group: NumberGroup, field_name: str) 
         auto_end=group.end is None,
         labels=labels,
         positions=positions,
+        blank_group=0 if has_blank else None,
     )

@@ -6,7 +6,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
-- A worked example on the Palmer Penguins dataset (`docs/penguins.md`): five
+- A worked example on the Palmer Penguins dataset (`docs/penguins.md`): six
   PivotTables with pictures from Excel, the same reports in pandas, and a test
   that compares them cell by cell. `examples/penguins_excel.py` re-checks the
   reports in desktop Excel and regenerates the pictures.
@@ -19,6 +19,20 @@ All notable changes to this project are documented here.
   the docstrings, and the changelog. CI builds it in strict mode.
 - The README opens with badges, a short introduction, and a picture of its
   example in Excel (`examples/readme_excel.py` regenerates the picture).
+- `NumberGroup` now groups a number field that has empty cells, as Excel
+  does: the blanks join the first range, which is labelled `(blank)` when the
+  start is automatic and, for example, `<170 or (blank)` when `start=170` is
+  given. `None` names that item in `hide`, `items`, and `selected`. Text,
+  booleans, or a field without any number are still refused, as Excel
+  refuses them. The penguins example groups flipper lengths this way.
+- 14 catalogue cases for number grouping (117 in all), and random number
+  groupings with blanks in the oracle's fuzzing.
+
+### Fixed
+
+- A number above an explicit `NumberGroup` end now counts in the `>` item even
+  when the last range's label reaches past the end: for `start=4, end=15` in
+  steps of 10, Excel shows 21 under `>24`, not `14-23`.
 
 ## 0.3.0 - 2026-12-13
 

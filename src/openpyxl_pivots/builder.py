@@ -289,7 +289,10 @@ def add_pivot_table(
             grouping = number_grouping(column_values, spec.group, spec.name)
             groups[idx] = {"number": grouping}
             fields = [
-                grouped_axis_field(idx, spec.name, grouping.labels, grouping.positions, field_sort)
+                grouped_axis_field(
+                    idx, spec.name, grouping.labels, grouping.positions, field_sort,
+                    blank_group=grouping.blank_group,
+                )
             ]
         elif spec.date_groups:
             start, end = date_group_bounds(column_values, spec.name)
@@ -721,6 +724,9 @@ def _validate_values(records, value_idx, aggregation, field_name):
 
 def _apply_visibility(field: AxisField, spec: Field, axis: str) -> None:
     lookup = {item.key: position for position, item in enumerate(field.items)}
+    if "blank_position" in field.extra:
+        # None names the number group that holds the blank cells.
+        lookup.setdefault(cache_key(None), field.extra["blank_position"])
 
     def position_of(value: Any) -> int:
         scalar = value is None or isinstance(value, (str, bool, date, datetime)) or is_number(value)

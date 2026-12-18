@@ -735,6 +735,70 @@ class GroupTests(unittest.TestCase):
                 with self.assertRaisesRegex(PivotBuildError, message):
                     report(rows=[field], values=["Revenue"])
 
+    def test_group_numbers_with_blank_cells(self):
+        # Excel puts blank cells in the first range: "(blank)" when the start
+        # is automatic, "<start or (blank)" when it is given.
+        flipper = [Field("Flipper", group=NumberGroup(10))]
+        wb, target, table = pivot("lengths", rows=flipper, values=[Value("Species", "count")])
+        self.assertEqual(grid(target), [
+            ["Flipper", "Count of Species"],
+            ["(blank)", 2], ["172-181", 2], ["182-191", 2], ["192-201", 2],
+            ["212-221", 1], ["222-231", 1], ["Grand Total", 10],
+        ])
+        # The "(blank)" item holds data, so it is listed like any other item.
+        self.assertEqual([item.x for item in table.pivotFields[2].items][:7], list(range(7)))
+        explicit = [Field("Flipper", group=NumberGroup(10, start=180, end=239))]
+        cells = report("lengths", rows=explicit, values=[Value("Species", "count")])
+        self.assertEqual(cells[1], ["<180 or (blank)", 3])
+        self.assertEqual(cells[-1], ["Grand Total", 10])
+
+    def test_blank_number_groups_in_the_cache(self):
+        wb, _, _ = pivot("lengths", rows=[Field("Flipper", group=NumberGroup(10, start=180, end=239))],
+                         values=["Mass"])
+        root = pivot_xml(wb, "xl/pivotCache/pivotCacheDefinition1.xml")
+        field = root.findall("x:cacheFields/x:cacheField", NS)[2]
+        shared = field.find("x:sharedItems", NS)
+        # The attributes Excel writes for a grouped number field with blanks.
+        for name, value in (("containsBlank", "1"), ("containsString", "0"), ("containsNumber", "1"),
+                            ("containsInteger", "1"), ("minValue", "172"), ("maxValue", "230")):
+            self.assertEqual(shared.get(name), value, name)
+        self.assertEqual(len(shared.findall("x:m", NS)), 1)
+        range_pr = field.find("x:fieldGroup/x:rangePr", NS)
+        self.assertEqual(
+            (range_pr.get("autoStart"), range_pr.get("autoEnd"), range_pr.get("startNum"),
+             range_pr.get("endNum"), range_pr.get("groupInterval")),
+            ("0", "0", "180", "239", "10"),
+        )
+        labels = [item.get("v") for item in field.findall("x:fieldGroup/x:groupItems/x:s", NS)]
+        self.assertEqual(labels[0], "<180 or (blank)")
+        self.assertEqual(labels[-1], ">240")
+        # The blank's index in the records points at the <m/> shared item.
+        records = pivot_xml(wb, "xl/pivotCache/pivotCacheRecords1.xml")
+        third = records.findall("x:r", NS)[2]
+        self.assertEqual(third.findall("x:x", NS)[2].get("v"), "2")
+
+    def test_none_names_the_number_group_holding_blank_cells(self):
+        def flipper(**options):
+            return Field("Flipper", group=NumberGroup(20), **options)
+
+        count = [Value("Island", "count")]
+        cells = report("lengths", rows=["Species"], values=count, filters=[flipper(selected=None)])
+        self.assertEqual(cells[0], ["Flipper", "(blank)"])
+        self.assertEqual(cells[-1], ["Grand Total", 2])
+        by_label = report("lengths", rows=["Species"], values=count, filters=[flipper(selected="(blank)")])
+        self.assertEqual(by_label, cells)
+        hidden = report("lengths", rows=[Field("Flipper", group=NumberGroup(10, start=180, end=239),
+                                               hide=[None])], values=count)
+        self.assertEqual(hidden[1][0], "180-189")
+        self.assertEqual(hidden[-1], ["Grand Total", 7])
+        explicit = report("lengths", rows=[Field("Flipper", group=NumberGroup(10, start=180, end=239),
+                                                 items=["<180 or (blank)"])], values=count)
+        self.assertEqual(explicit[1:], [["<180 or (blank)", 3], ["Grand Total", 3]])
+        # Without blank cells there is no such item.
+        with self.assertRaisesRegex(PivotBuildError, "has no item None"):
+            report("mixed", rows=[Field("Count", group=NumberGroup(5), hide=[None])],
+                   values=[Value("Amount", "count")])
+
     def test_group_items_are_named_like_any_other_item(self):
         cells = report(rows=[Field("Date", group="months", hide=["Jan", "dec"])], values=["Revenue"])
         self.assertEqual(cells[1:], [

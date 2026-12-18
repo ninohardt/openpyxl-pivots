@@ -50,6 +50,17 @@ def islands(df):
     ).assign(**{"Grand Total": 1.0})
 
 
+def flippers(df):
+    # pd.cut makes the same 10 mm ranges.  Excel adds the unmeasured penguins
+    # to its first range, "<170 or (blank)"; pandas needs to be told.
+    ranges = pd.cut(
+        df["flipper_length_mm"], bins=range(170, 250, 10), right=False,
+        labels=[f"{start}-{start + 9}" for start in range(170, 240, 10)],
+    )
+    ranges = ranges.cat.add_categories("<170 or (blank)").fillna("<170 or (blank)")
+    return pd.crosstab(ranges, df["species"], margins=True, margins_name="Grand Total")
+
+
 def years(df):
     return pd.pivot_table(
         df, index="island", columns="year", values="body_mass_g",
@@ -62,5 +73,6 @@ REPORTS = {
     "Bill length": bill_length,
     "Sex": sex,
     "Islands": islands,
+    "Flippers": flippers,
     "Years": years,
 }

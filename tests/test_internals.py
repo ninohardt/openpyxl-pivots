@@ -284,6 +284,16 @@ class GroupingTests(unittest.TestCase):
         self.assertEqual((range_pr.autoStart, range_pr.autoEnd), (False, False))
         self.assertEqual(grouping.field_group(4).base, 4)
 
+    def test_values_above_an_explicit_end_inside_the_last_range_are_over(self):
+        # Excel: 4..15 by 10 gives "4-13", "14-23", ">24"; 16 and 21 are above
+        # the end, so they count as ">24" although "14-23" reads as if it held them.
+        grouping = number_grouping([5, 13, 14, 15, 16, 21, 24, 25], NumberGroup(10, start=4, end=15), "N")
+        self.assertEqual(grouping.labels, ["<4", "4-13", "14-23", ">24"])
+        self.assertEqual(grouping.positions, [1, 1, 2, 2, 3, 3, 3, 3])
+        floats = number_grouping([0.5, 1.2, 1.5, 1.6, 1.9, 2.5], NumberGroup(1, start=0, end=1.5), "N")
+        self.assertEqual(floats.labels, ["<0", "0-1", "1-2", ">2"])
+        self.assertEqual(floats.positions, [1, 2, 2, 3, 3, 3])
+
     def test_fractional_ranges_share_their_edges(self):
         grouping = number_grouping([0.5, 2.5, 4.9, 5.5], NumberGroup(2.5, start=0, end=5), "N")
         self.assertEqual(grouping.labels, ["<0", "0-2.5", "2.5-5", ">5"])
@@ -291,12 +301,31 @@ class GroupingTests(unittest.TestCase):
         tenths = number_grouping([0.1, 0.2, 0.3], NumberGroup(0.1), "N")
         self.assertEqual(tenths.labels[1:-1], ["0.1-0.2", "0.2-0.3"])
 
+    def test_blank_cells_join_the_first_range(self):
+        # Excel: an automatic start is the smallest number, so the first item
+        # holds only the blanks and is called "(blank)".
+        auto = number_grouping([172, None, 185, 201, None], NumberGroup(10), "N")
+        self.assertEqual(auto.labels, ["(blank)", "172-181", "182-191", "192-201", ">202"])
+        self.assertEqual(auto.positions, [1, 0, 2, 3, 0])
+        self.assertEqual(auto.blank_group, 0)
+        self.assertEqual((auto.start, auto.end), (172.0, 201.0))
+        # An explicit start shares the first item with the numbers below it.
+        explicit = number_grouping([150, 172, None, 185], NumberGroup(10, start=170, end=239), "N")
+        self.assertEqual(explicit.labels[0], "<170 or (blank)")
+        self.assertEqual(explicit.labels[-1], ">240")
+        self.assertEqual(explicit.positions, [0, 1, 0, 2])
+        floats = number_grouping([1.5, None, 3.25, 7.0], NumberGroup(2), "N")
+        self.assertEqual(floats.labels, ["(blank)", "1.5-3.5", "3.5-5.5", "5.5-7.5", ">7.5"])
+        self.assertEqual(floats.positions, [1, 0, 1, 3])
+        self.assertIsNone(number_grouping([1, 9], NumberGroup(5), "N").blank_group)
+
     def test_number_grouping_errors(self):
         for values, group, message in (
-            ([], NumberGroup(5), "every value is a number"),
-            ([1, None], NumberGroup(5), "every value is a number"),
-            ([1, "2"], NumberGroup(5), "every value is a number"),
-            ([1, True], NumberGroup(5), "every value is a number"),
+            ([], NumberGroup(5), "when it holds a number"),
+            ([None, None], NumberGroup(5), "when it holds a number"),
+            ([1, "2"], NumberGroup(5), "every value is a number or blank"),
+            ([1, True], NumberGroup(5), "every value is a number or blank"),
+            ([1, None, "2"], NumberGroup(5), "every value is a number or blank"),
             ([3, 3], NumberGroup(5), "needs a wider range"),
             ([1, 2], NumberGroup(5, start=10), "needs a wider range"),
             ([0, 1e9], NumberGroup(1), "would create"),

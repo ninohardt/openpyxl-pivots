@@ -6,7 +6,7 @@ https://allisonhorst.github.io/palmerpenguins/, released under CC0).  Missing
 measurements are written as empty cells, as they would be in a real export.
 
 Run ``python examples/penguins.py`` to write ``penguins-pivots.xlsx`` with the
-data on one sheet and five PivotTables on the others.  The same reports are
+data on one sheet and six PivotTables on the others.  The same reports are
 computed with pandas in ``examples/penguins_pandas.py``;
 ``tests/test_penguins_example.py`` checks that the two agree.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
-from openpyxl_pivots import Value, add_pivot_table
+from openpyxl_pivots import Field, NumberGroup, Value, add_pivot_table
 
 DATA = Path(__file__).parent / "data" / "penguins.csv"
 NUMERIC = {"bill_length_mm", "bill_depth_mm", "flipper_length_mm", "body_mass_g", "year"}
@@ -74,6 +74,13 @@ REPORTS = {
         rows=["island"],
         columns=["species"],
         values=[Value("species", "count", name="Share", show_as="percentOfRow", number_format="0.0%")],
+    ),
+    # Flipper lengths in 10 mm ranges.  Two penguins were never measured;
+    # Excel puts them in the first range, "<170 or (blank)".
+    "Flippers": dict(
+        rows=[Field("flipper_length_mm", group=NumberGroup(10, start=170, end=239))],
+        columns=["species"],
+        values=[Value("species", "count", name="Penguins")],
     ),
     # Year by year, with the years as columns.
     "Years": dict(
