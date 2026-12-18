@@ -137,7 +137,7 @@ list of them; `values` takes field names, `(field, aggregation)` pairs, or
 | Hidden items | `Field("Region", hide=["South"])` or `items=[...]` on rows and columns; hidden items leave the totals, as in Excel. |
 | Sorting | `sort="ascending"` / `"descending"` for the whole table or per field; `Field("Region", sort="descending", sort_by="Sum of Revenue")` sorts by a value. The default keeps the order of first appearance in the source. |
 | Date grouping | `Field("Date", group=["years", "quarters", "months"])` (also `"days"`), with the grouped cache fields Excel creates. |
-| Number grouping | `Field("Age", group=NumberGroup(10))`, optionally with `start` and `end`. |
+| Number grouping | `Field("Age", group=NumberGroup(10))`, optionally with `start` and `end`; empty cells join the first range. |
 
 ### Layout and totals
 
@@ -182,6 +182,10 @@ cache, so the PivotTable follows them when they grow.
 - With explicit `NumberGroup(start=..., end=...)` bounds, values outside them
   are collected in `<start` and `>end` items that can be hidden or selected
   like any other item.
+- Empty cells in a field grouped by `NumberGroup` join the first range, as in
+  Excel: it is called `(blank)` when the start is automatic (nothing lies
+  below the smallest number) and `<start or (blank)` when `start` is given.
+  `None` names that item in `hide`, `items`, and `selected`.
 - `filters={"name": "Alice"}` filters a column called `name`. A mapping that
   holds `name` together with other `Field` options
   (`{"name": "Region", "selected": "North"}`) describes one field instead; use
@@ -224,7 +228,7 @@ cache, so the PivotTable follows them when they grow.
 ## Validation status
 
 Every feature above is checked against desktop Excel, not only against the
-OOXML schema. A catalogue of 103 PivotTable configurations
+OOXML schema. A catalogue of 117 PivotTable configurations
 ([`tests/cases.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/tests/cases.py)) is opened in a hidden Excel instance:
 the workbook must load without a repair, refreshing the PivotTable must not
 change a single cell, and the definition Excel saves afterwards must describe

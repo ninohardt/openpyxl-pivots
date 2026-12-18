@@ -78,6 +78,12 @@ class NumberGroup:
     Used as ``Field("Age", group=NumberGroup(10))``. This is Excel's Grouping
     dialog for numbers.
 
+    Empty cells join the first range, as in Excel. It is called ``(blank)``
+    when ``start`` is automatic (nothing lies below the smallest number) and
+    ``<start or (blank)``, such as ``<170 or (blank)``, when ``start`` is
+    given. ``None`` names that item in ``Field.hide``, ``items``, and
+    ``selected``.
+
     Attributes:
         interval: Width of each range (Excel's *By*).
         start: Start of the first range (*Starting at*). Defaults to the

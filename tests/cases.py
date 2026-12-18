@@ -101,8 +101,25 @@ BLANKS = [
     ("c", "y", None), ("d", "z", None), ("b", "y", 3),
 ]
 
+# A number column with blank cells to group into ranges, one blank row
+# entirely blank but for its labels, and a length below 180.
+LENGTHS_HEADERS = ["Species", "Island", "Flipper", "Mass"]
+LENGTHS = [
+    ("Adelie", "Torgersen", 181, 3750),
+    ("Adelie", "Torgersen", 186, 3800),
+    ("Adelie", "Torgersen", None, None),
+    ("Adelie", "Biscoe", 172, 3400),
+    ("Gentoo", "Biscoe", 217, 5400),
+    ("Gentoo", "Biscoe", 230, 5700),
+    ("Gentoo", "Biscoe", None, 4800),
+    ("Chinstrap", "Dream", 195, 3650),
+    ("Chinstrap", "Dream", 201, 4050),
+    ("Adelie", "Dream", 190, 3500),
+]
+
 DATASETS = {
     "blanks": (BLANKS_HEADERS, BLANKS),
+    "lengths": (LENGTHS_HEADERS, LENGTHS),
     "calendar": (CALENDAR_HEADERS, CALENDAR),
     "cancel": (CANCEL_HEADERS, CANCEL),
     "edge": (EDGE_HEADERS, EDGE),
@@ -250,6 +267,44 @@ CASES = [
           rows=[Field("Size", group=NumberGroup(10), sort="ascending")], values=["Amount"]),
     _case("group_numbers_sorted_descending", dataset="calendar",
           columns=[Field("Size", group=NumberGroup(10), sort="descending")], values=["Amount"]),
+    # Size 23 lies inside the last range's label, "20-29", but above the
+    # explicit end of 22, so Excel counts it as ">30".
+    _case("group_numbers_above_end_in_last_range", dataset="calendar",
+          rows=[Field("Size", group=NumberGroup(10, start=0, end=22))], values=["Amount"]),
+    # Blank cells join the first range: "(blank)" with an automatic start,
+    # "<start or (blank)" with an explicit one.
+    _case("group_numbers_blanks_auto", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10))], values=["Mass", Value("Species", "count")]),
+    _case("group_numbers_blanks_explicit", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10, start=180, end=239))],
+          values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_explicit_wide", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10, start=150, end=239))],
+          values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_floats", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(12.5))], values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_columns", dataset="lengths", rows=["Species"],
+          columns=[Field("Flipper", group=NumberGroup(20))], values=[Value("Island", "count")]),
+    _case("group_numbers_blanks_compact", dataset="lengths",
+          rows=["Species", Field("Flipper", group=NumberGroup(25, start=175, end=250))],
+          values=["Mass"], layout="compact"),
+    _case("group_numbers_blanks_filter", dataset="lengths", rows=["Species"], values=["Mass"],
+          filters=[Field("Flipper", group=NumberGroup(20))]),
+    _case("group_numbers_blanks_filter_selected", dataset="lengths", rows=["Species"],
+          values=[Value("Island", "count")], filters=[Field("Flipper", group=NumberGroup(20), selected=None)]),
+    _case("group_numbers_blanks_filter_explicit", dataset="lengths", rows=["Island"],
+          values=[Value("Island", "count")],
+          filters=[Field("Flipper", group=NumberGroup(20, start=180, end=239), items=[None, "200-219"])]),
+    _case("group_numbers_blanks_hidden", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10, start=180, end=239), hide=[None])],
+          values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_sorted_ascending", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10), sort="ascending")], values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_sorted_descending", dataset="lengths",
+          rows=[Field("Flipper", group=NumberGroup(10), sort="descending")], values=[Value("Species", "count")]),
+    _case("group_numbers_blanks_explicit_descending", dataset="lengths",
+          columns=[Field("Flipper", group=NumberGroup(10, start=180, end=239), sort="descending")],
+          values=[Value("Species", "count")]),
     # --- awkward source data ---------------------------------------------------
     _case("blank_and_text_values", dataset="mixed", rows=["Key"],
           values=[Value("Amount", "count"), Value("Amount", "countNums", name="Numbers in Amount")]),
@@ -365,6 +420,16 @@ def random_case(rng, number):
         parts = rng.sample(["years", "quarters", "months"], rng.randint(1, 3))
         target = rows if rng.random() < 0.7 else columns
         target.insert(rng.randint(0, len(target)), Field("Date", group=parts))
+    elif grouping < 0.24:
+        # Units has blank cells, which join the first range.
+        start = rng.choice([None, None, 0, 4])
+        end = rng.choice([None, 15]) if start is None else rng.choice([None, 15, 30])
+        options = {}
+        if rng.random() < 0.3:
+            options["hide"] = [None]
+        grouped = Field("Units", group=NumberGroup(rng.choice([2, 5, 10]), start=start, end=end), **options)
+        target = rng.choice([rows, rows, columns, filters])
+        target.insert(rng.randint(0, len(target)), grouped)
     value_count = rng.choice([1, 1, 1, 2, 2, 3])
     values = []
     for index in range(value_count):

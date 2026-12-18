@@ -218,10 +218,3 @@ To check again and regenerate the pictures, on Windows with desktop Excel:
 python -m pip install -e ".[dev]" pywin32
 python examples/penguins_excel.py
 ```
-
-## Not covered yet
-
-- Grouping a number field that has empty cells. Excel allows it and folds the
-  blanks into the first range, labelled for example `<170 or (blank)`.
-  openpyxl-pivots refuses to group such a field, which is why flipper length
-  isn't grouped into ranges here.
