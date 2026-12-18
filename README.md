@@ -31,7 +31,7 @@ even where nothing refreshes it.
   [validation status](https://github.com/ninohardt/openpyxl-pivots#validation-status).
 - **Seen on real data.** The
   [Palmer Penguins worked example](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/penguins.md)
-  builds five reports and compares each one with pandas.
+  builds six reports and compares each one with pandas.
 
 > **Note:** This package is pre-1.0 (beta): the API may still evolve, and automated
 > verification currently runs against desktop Excel on Windows (English).
@@ -113,7 +113,7 @@ rebuilds the view from the source range when it opens the file.
 
 For a longer example on real data, see the
 [Palmer Penguins worked example](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/penguins.md):
-five PivotTables, each shown in Excel and checked against the same report in
+six PivotTables, each shown in Excel and checked against the same report in
 pandas.
 
 <!-- --8<-- [end:intro] -->

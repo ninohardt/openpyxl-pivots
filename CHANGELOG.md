@@ -6,7 +6,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
-- A worked example on the Palmer Penguins dataset (`docs/penguins.md`): five
+- A worked example on the Palmer Penguins dataset (`docs/penguins.md`): six
   PivotTables with pictures from Excel, the same reports in pandas, and a test
   that compares them cell by cell. `examples/penguins_excel.py` re-checks the
   reports in desktop Excel and regenerates the pictures.
@@ -24,7 +24,7 @@ All notable changes to this project are documented here.
   start is automatic and, for example, `<170 or (blank)` when `start=170` is
   given. `None` names that item in `hide`, `items`, and `selected`. Text,
   booleans, or a field without any number are still refused, as Excel
-  refuses them.
+  refuses them. The penguins example groups flipper lengths this way.
 - 14 catalogue cases for number grouping (117 in all), and random number
   groupings with blanks in the oracle's fuzzing.
 

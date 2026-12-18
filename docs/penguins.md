@@ -1,6 +1,6 @@
 # Worked example: Palmer Penguins
 
-This page builds five PivotTables from a well-known public dataset and
+This page builds six PivotTables from a well-known public dataset and
 compares each one with the same report computed in pandas. The pictures are
 from desktop Excel. Before each picture was taken, Excel refreshed the
 PivotTable, and every cell stayed exactly as openpyxl-pivots wrote it.
@@ -16,7 +16,7 @@ have no recorded sex. On the Data sheet these are empty cells.
 | File | What it does |
 | --- | --- |
 | [`examples/penguins.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins.py) | Writes `penguins-pivots.xlsx`: the data as the table `Penguins`, and one PivotTable per sheet. |
-| [`examples/penguins_pandas.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins_pandas.py) | The same five reports in pandas. |
+| [`examples/penguins_pandas.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins_pandas.py) | The same six reports in pandas. |
 | [`tests/test_penguins_example.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/tests/test_penguins_example.py) | Checks that the two agree, cell by cell. |
 | [`examples/penguins_excel.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins_excel.py) | Opens the workbook in desktop Excel, refreshes every PivotTable, checks that nothing changed, and exports the pictures on this page. |
 
@@ -179,6 +179,38 @@ percentage is never empty: a species missing from an island shows 0.0%.
 `normalize="index"` in pandas gives the same numbers. pandas leaves out the
 row-total column, which is always 100%.
 
+## Grouping numbers into ranges
+
+![Penguins by flipper length in 10 mm ranges and by species, in Excel](images/penguins-flippers.png)
+
+```python
+rows=[Field("flipper_length_mm", group=NumberGroup(10, start=170, end=239))],
+columns=["species"],
+values=[Value("species", "count", name="Penguins")],
+```
+
+```python
+ranges = pd.cut(
+    df["flipper_length_mm"], bins=range(170, 250, 10), right=False,
+    labels=[f"{start}-{start + 9}" for start in range(170, 240, 10)],
+)
+ranges = ranges.cat.add_categories("<170 or (blank)").fillna("<170 or (blank)")
+pd.crosstab(ranges, df["species"], margins=True, margins_name="Grand Total")
+```
+
+`NumberGroup(10, start=170, end=239)` is Excel's Grouping dialog with
+*Starting at* 170, *Ending at* 239 and *By* 10. In pandas the same ranges
+come from `pd.cut` with `right=False`, so that 180 starts a range instead of
+ending one.
+
+The two penguins that were never measured show how Excel treats blanks in a
+grouped field: they join the first range, which Excel labels
+`<170 or (blank)`. That item would also hold any flipper shorter than 170 mm.
+pandas leaves missing values out of every range, so the snippet adds them
+explicitly. Without a `start`, Excel puts the blanks in an item of their own,
+`(blank)`, instead. Excel lists `<170 or (blank)` first and pandas last,
+because it was added as the last category.
+
 ## Number formats
 
 ![Total body mass by island and year, shown in kilograms, in Excel](images/penguins-years.png)
@@ -209,7 +241,7 @@ the exact sums. pandas leaves display formatting to you.
   a count of nothing.
 - **Excel:** `examples/penguins_excel.py` opens the workbook in desktop Excel
   (16.0, build 20326), refreshes each PivotTable, and requires every cell to be
-  identical before and after the refresh. All five were. The pictures were
+  identical before and after the refresh. All six were. The pictures were
   exported in the same run.
 
 To check again and regenerate the pictures, on Windows with desktop Excel:

@@ -1,6 +1,6 @@
 """The worked example in docs/penguins.md: the reports agree with pandas.
 
-``examples/penguins.py`` builds five PivotTables over the Palmer Penguins
+``examples/penguins.py`` builds six PivotTables over the Palmer Penguins
 data, and ``examples/penguins_pandas.py`` computes the same reports with
 pandas.  Desktop Excel was checked separately (``examples/penguins_excel.py``):
 refreshing each PivotTable leaves every cell as this package wrote it.
@@ -20,7 +20,7 @@ from test_docs import scratch_directory
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 # Excel leaves a count blank where no penguin exists; pandas.crosstab says 0.
-EMPTY_COUNTS = {"Sex"}
+EMPTY_COUNTS = {"Sex", "Flippers"}
 
 
 @contextlib.contextmanager
@@ -60,9 +60,9 @@ class PenguinsExampleTests(unittest.TestCase):
         with examples_on_path(), scratch_directory() as directory, contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(str(EXAMPLES / "penguins.py"), run_name="__main__")
             workbook = load_workbook(directory / "penguins-pivots.xlsx")
-        self.assertEqual(workbook.sheetnames, ["Data", "Body mass", "Bill length", "Sex", "Islands", "Years"])
+        self.assertEqual(workbook.sheetnames, ["Data", "Body mass", "Bill length", "Sex", "Islands", "Flippers", "Years"])
         self.assertEqual(workbook["Data"].max_row, 345)
-        self.assertEqual([len(sheet._pivots) for sheet in workbook], [0, 1, 1, 1, 1, 1])
+        self.assertEqual([len(sheet._pivots) for sheet in workbook], [0, 1, 1, 1, 1, 1, 1])
 
     def test_reports_as_excel_shows_them(self):
         with examples_on_path():
@@ -82,6 +82,9 @@ class PenguinsExampleTests(unittest.TestCase):
         islands = report_cells(workbook["Islands"])
         self.assertEqual(islands[("Torgersen", "Adelie")], 1.0)
         self.assertEqual(islands[("Torgersen", "Gentoo")], 0.0)  # a percentage is never blank
+        flippers = report_cells(workbook["Flippers"])
+        self.assertEqual(flippers[("<170 or (blank)", "Grand Total")], 2)  # never measured
+        self.assertEqual(flippers[("230-239", "Gentoo")], 8)
         years = report_cells(workbook["Years"])
         self.assertEqual(years[("Grand Total", "Grand Total")], 1437000)
 
