@@ -13,7 +13,7 @@ __all__ = [
     "add_pivot_table",
     "install",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def install():
