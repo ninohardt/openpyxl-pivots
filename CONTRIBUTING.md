@@ -21,6 +21,23 @@ Before submitting a change:
 Changes that expand the supported PivotTable model should update the feature
 limits and validation status in the README.
 
+## Documentation
+
+The site is built with MkDocs from `mkdocs.yml` and the `docs` folder:
+
+```console
+python -m pip install -e ".[docs]"
+mkdocs serve
+```
+
+The home page, user guide, and validation page are sections of `README.md`,
+included between `<!-- --8<-- [start:...] -->` markers, so edit the README
+rather than those pages. The API reference comes from the docstrings
+(Google style). `mkdocs build --strict` runs in CI.
+
+Read the Docs builds the site from `.readthedocs.yaml`. It is set up once on
+readthedocs.org by importing the GitHub repository.
+
 ## Releasing
 
 Releases are published by `.github/workflows/release.yml` through PyPI

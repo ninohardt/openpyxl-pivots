@@ -1,0 +1,89 @@
+site_name: openpyxl-pivots
+site_description: Create real Excel PivotTables from Python with openpyxl.
+site_url: https://openpyxl-pivots.readthedocs.io/
+repo_url: https://github.com/ninohardt/openpyxl-pivots
+repo_name: ninohardt/openpyxl-pivots
+edit_uri: edit/main/docs/
+copyright: MIT License
+
+nav:
+  - Home: index.md
+  - Worked example: penguins.md
+  - User guide: guide.md
+  - API reference: api.md
+  - Validation: validation.md
+  - Testing and benchmarks: testing.md
+  - Project:
+      - Changelog: changelog.md
+      - Contributing: contributing.md
+      - Upstream proposal: upstream-proposal.md
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.sections
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: green
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: green
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+# hooks.py builds the site; it is not a page.
+exclude_docs: |
+  hooks.py
+hooks:
+  - docs/hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  # The home page, guide, and validation page include sections of README.md,
+  # and the project pages include CHANGELOG.md and CONTRIBUTING.md, so each
+  # text exists once.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              warn_missing_types: false
+            heading_level: 2
+            members: false
+            separate_signature: true
+            show_root_heading: true
+            show_root_full_path: false
+            show_signature_annotations: true
+            show_source: false
+            signature_crossrefs: true
+
+watch:
+  - README.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - src

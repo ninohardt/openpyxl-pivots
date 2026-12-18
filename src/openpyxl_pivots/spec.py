@@ -73,10 +73,18 @@ EXCEL_MAX_NUMBER = 9.99999999999999e307
 
 @dataclass(frozen=True)
 class NumberGroup:
-    """Group a numeric row/column/filter field into equal ranges.
+    """Group a numeric row, column, or filter field into equal ranges.
 
-    ``start`` and ``end`` default to the smallest and largest source value,
-    which is what Excel proposes in its Grouping dialog.
+    Used as ``Field("Age", group=NumberGroup(10))``. This is Excel's Grouping
+    dialog for numbers.
+
+    Attributes:
+        interval: Width of each range (Excel's *By*).
+        start: Start of the first range (*Starting at*). Defaults to the
+            smallest source value, as Excel proposes.
+        end: End of the last range (*Ending at*). Defaults to the largest
+            source value. Values below ``start`` or above ``end`` are
+            collected in ``<start`` and ``>end`` items.
     """
 
     interval: float
@@ -107,23 +115,22 @@ class NumberGroup:
 class Field:
     """A source field placed on the row, column, or report-filter axis.
 
-    ``sort``
-        ``"ascending"``, ``"descending"``, ``"source"`` (order of first
-        appearance), or ``None`` to use the PivotTable-wide default.
-    ``sort_by``
-        Caption of a value field (for example ``"Sum of Revenue"``); items are
-        then ordered by that value instead of by their labels.
-    ``subtotal``
-        Show a subtotal for this field when it has inner fields. ``None`` uses
-        the PivotTable-wide ``subtotals`` setting.
-    ``hide`` / ``items``
-        Items to hide, or the only items to keep visible. Use ``None`` for the
-        ``(blank)`` item.
-    ``selected``
-        Report filters only: the single item to filter on.
-    ``group``
-        ``"years"``, ``"quarters"``, ``"months"``, ``"days"`` (or a sequence of
-        them) for date fields, or a :class:`NumberGroup` for numeric fields.
+    A plain field name is the same as ``Field(name)``.
+
+    Attributes:
+        name: Header of the source column.
+        sort: ``"ascending"``, ``"descending"``, ``"source"`` (order of first
+            appearance), or ``None`` to use the PivotTable-wide ``sort``.
+        sort_by: Caption of a value field, such as ``"Sum of Revenue"``.
+            Items are then ordered by that value instead of by their labels.
+        subtotal: Show a subtotal for this field when it has inner fields.
+            ``None`` uses the PivotTable-wide ``subtotals`` setting.
+        hide: Items to hide. Use ``None`` for the ``(blank)`` item.
+        items: The only items to keep visible; the opposite of ``hide``.
+        selected: Report filters only: the single item to filter on.
+        group: ``"years"``, ``"quarters"``, ``"months"``, or ``"days"`` (or
+            a sequence of them) for a date field, or a ``NumberGroup`` for a
+            number field.
     """
 
     name: str
@@ -170,9 +177,19 @@ class Field:
 class Value:
     """A source field summarised in the values area.
 
-    ``name`` is the caption (default: ``"Sum of Revenue"``), ``number_format``
-    an Excel number format such as ``"#,##0.00"``, and ``show_as`` one of
-    ``"normal"``, ``"percentOfTotal"``, ``"percentOfRow"``, ``"percentOfCol"``.
+    A plain field name is the same as ``Value(name)``, a sum.
+
+    Attributes:
+        field: Header of the source column.
+        aggregation: ``"sum"``, ``"count"``, ``"countNums"``, ``"average"``,
+            ``"max"``, ``"min"``, ``"product"``, ``"stdDev"``, ``"stdDevp"``,
+            ``"var"``, or ``"varp"``. ``"count"`` counts non-empty cells,
+            ``"countNums"`` only numbers.
+        name: Caption, by default like Excel's ``"Sum of Revenue"``.
+        number_format: Excel number format for the values, such as
+            ``"#,##0.00"``.
+        show_as: ``"normal"``, ``"percentOfTotal"``, ``"percentOfRow"``, or
+            ``"percentOfCol"`` (Excel's *Show Values As*).
     """
 
     field: str
