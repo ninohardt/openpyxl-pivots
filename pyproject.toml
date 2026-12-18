@@ -31,11 +31,17 @@ dev = [
     "pytest>=8",
     "twine>=5",
 ]
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.26",
+    "ruff",  # lets mkdocstrings format long signatures
+]
 
 [project.urls]
 Homepage = "https://github.com/ninohardt/openpyxl-pivots"
 Repository = "https://github.com/ninohardt/openpyxl-pivots.git"
 Issues = "https://github.com/ninohardt/openpyxl-pivots/issues"
+Documentation = "https://openpyxl-pivots.readthedocs.io/"
 Changelog = "https://github.com/ninohardt/openpyxl-pivots/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]

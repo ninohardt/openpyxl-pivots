@@ -11,6 +11,12 @@ All notable changes to this project are documented here.
   that compares them cell by cell. `examples/penguins_excel.py` re-checks the
   reports in desktop Excel and regenerates the pictures.
 - pandas is a development dependency, for that comparison.
+- The docstrings of `add_pivot_table`, `Field`, `Value`, and `NumberGroup`
+  describe every argument, in a format the API reference can render.
+- A documentation site built with MkDocs (`mkdocs.yml`), ready for Read the
+  Docs (`.readthedocs.yaml`): home page, user guide, and validation pages
+  taken from the README, the worked example, an API reference generated from
+  the docstrings, and the changelog. CI builds it in strict mode.
 - The README opens with badges, a short introduction, and a picture of its
   example in Excel (`examples/readme_excel.py` regenerates the picture).
 

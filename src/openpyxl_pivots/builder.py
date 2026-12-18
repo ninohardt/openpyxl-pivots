@@ -126,37 +126,63 @@ def add_pivot_table(
     grand_total_caption: str | None = None,
     refresh_on_load: bool = True,
 ):
-    """Create and attach a worksheet-backed PivotTable.
+    """Create a PivotTable on ``worksheet`` and write its report cells.
 
-    ``source``
-        ``"Data!A1:D100"``, ``"A1:D100"`` (same worksheet),
-        ``(source_worksheet, "A1:D100")``, an openpyxl ``Table``, or the name
-        of a table or defined name in the workbook.
-    ``destination``
-        Top-left cell of the report. Report filters are written there, with
-        the PivotTable itself starting two rows below the last filter.
-    ``rows`` / ``columns`` / ``filters``
-        Field names or :class:`~openpyxl_pivots.Field` objects, outermost
-        first. ``filters`` also accepts ``{"Channel": "Retail"}``.
-    ``values``
-        Field names, ``(field, aggregation)`` pairs or
-        :class:`~openpyxl_pivots.Value` objects.
-    ``row`` / ``column`` / ``value`` / ``aggregation``
-        Single-field shorthand kept from earlier releases.
-    ``layout``
-        ``"tabular"`` (default), ``"outline"`` or ``"compact"`` (Excel's own
-        default report layout).
-    ``values_on``
-        ``"columns"`` or ``"rows"``: where several value fields are listed.
-    ``subtotals``
-        ``True`` (Excel's default position for the layout), ``False``,
-        ``"top"`` or ``"bottom"``. Tabular reports always subtotal at the
-        bottom.
-    ``sort``
-        Default item order for row/column fields: ``None``/``"source"``
-        (first appearance), ``"ascending"`` or ``"descending"``.
+    Everything is checked before anything is written: if an argument is
+    rejected, the worksheet and workbook are left unchanged.
 
-    Returns the openpyxl ``TableDefinition`` that was attached.
+    Args:
+        worksheet: The worksheet that receives the PivotTable.
+        source: Where the data is: ``"Data!A1:D100"``, ``"A1:D100"`` (on
+            ``worksheet`` itself), ``(source_worksheet, "A1:D100")``, an
+            openpyxl ``Table``, or the name of a worksheet table or defined
+            name. Tables and names are referenced by name, so the
+            PivotTable follows them when they grow.
+        destination: Top-left cell of the report, such as ``"A1"``. Report
+            filters are written there, one row each, with the PivotTable
+            starting two rows below the last filter.
+        name: PivotTable name, unique within the workbook.
+        rows: Row fields, outermost first: field names or ``Field`` objects.
+        columns: Column fields, outermost first: field names or ``Field``
+            objects.
+        values: Value fields: field names (summed), ``(field, aggregation)``
+            pairs, or ``Value`` objects.
+        filters: Report filter fields: field names, ``Field`` objects, or a
+            mapping such as ``{"Channel": "Retail"}`` that selects one item.
+        row: Single-field shorthand for ``rows``, kept from earlier releases.
+        column: Single-field shorthand for ``columns``.
+        value: Single-field shorthand for ``values``.
+        aggregation: Aggregation for ``value``.
+        layout: ``"tabular"`` (one column per row field), ``"outline"``, or
+            ``"compact"`` (Excel's own default, all row fields in one column).
+        values_on: ``"columns"`` puts several value fields side by side,
+            ``"rows"`` stacks them.
+        grand_total_row: Show the grand total row at the bottom.
+        grand_total_column: Show the grand total column on the right.
+        subtotals: ``True`` (Excel's default position for the layout),
+            ``False``, ``"top"``, or ``"bottom"``. Tabular reports always
+            subtotal at the bottom. ``Field(subtotal=...)`` overrides it for
+            one field.
+        sort: Default item order for row and column fields: ``None`` or
+            ``"source"`` (order of first appearance), ``"ascending"``, or
+            ``"descending"``. ``Field(sort=...)`` overrides it for one field.
+        style: PivotTable style name, such as ``"PivotStyleMedium9"``.
+        show_row_stripes: Band the rows.
+        show_column_stripes: Band the columns.
+        missing_caption: Text for cells without source data (Excel's "For
+            empty cells show").
+        row_header_caption: Replaces ``Row Labels``.
+        column_header_caption: Replaces ``Column Labels``.
+        grand_total_caption: Replaces ``Grand Total``.
+        refresh_on_load: Let Excel rebuild the PivotTable from the source
+            when it opens the file.
+
+    Returns:
+        The openpyxl ``TableDefinition`` that was attached to ``worksheet``.
+
+    Raises:
+        PivotBuildError: An argument or the source data cannot be turned into
+            a PivotTable that Excel accepts.
     """
     if not isinstance(worksheet, Worksheet):
         raise PivotBuildError("target must be a normal, writable worksheet")

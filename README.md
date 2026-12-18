@@ -1,5 +1,6 @@
 # openpyxl-pivots
 
+<!-- --8<-- [start:intro] -->
 [![PyPI](https://img.shields.io/pypi/v/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
 [![Python versions](https://img.shields.io/pypi/pyversions/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
 [![CI](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml)
@@ -115,6 +116,8 @@ For a longer example on real data, see the
 five PivotTables, each shown in Excel and checked against the same report in
 pandas.
 
+<!-- --8<-- [end:intro] -->
+<!-- --8<-- [start:guide] -->
 ## Features
 
 ### Fields
@@ -216,6 +219,8 @@ cache, so the PivotTable follows them when they grow.
   which can detach a PivotTable's custom `number_format`; build PivotTables in
   the session that saves the final file
 
+<!-- --8<-- [end:guide] -->
+<!-- --8<-- [start:validation] -->
 ## Validation status
 
 Every feature above is checked against desktop Excel, not only against the
@@ -238,6 +243,8 @@ Construction keeps all source cells and cache records in memory, and rendering
 costs grow with the number of row groups times column groups. Profile
 representative workloads before using this in a request/response path.
 
+<!-- --8<-- [end:validation] -->
+<!-- --8<-- [start:direction] -->
 ## Project direction
 
 `openpyxl-pivots` is maintained as a standalone companion package for
@@ -246,6 +253,7 @@ desirable — a focused proposal for a smaller initial upstream API is in
 [`docs/upstream-proposal.md`](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/upstream-proposal.md) — and in the meantime
 this package provides a usable high-level builder on top of `openpyxl`.
 
+<!-- --8<-- [end:direction] -->
 ## License
 
 MIT
