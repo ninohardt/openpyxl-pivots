@@ -29,6 +29,8 @@ def bill_length(df):
     table = df.groupby("species")["bill_length_mm"].agg(stats)
     table.loc["Grand Total"] = df["bill_length_mm"].agg(stats)
     table.columns = ["Measured", "Mean", "Std dev", "Min", "Max"]
+    # pandas 2 turns the counts into floats when the total row is added.
+    table["Measured"] = table["Measured"].astype(int)
     return table
 
 

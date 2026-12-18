@@ -101,6 +101,7 @@ stats = ["count", "mean", "std", "min", "max"]
 table = df.groupby("species")["bill_length_mm"].agg(stats)
 table.loc["Grand Total"] = df["bill_length_mm"].agg(stats)
 table.columns = ["Measured", "Mean", "Std dev", "Min", "Max"]
+table["Measured"] = table["Measured"].astype(int)  # pandas 2 makes them floats
 print(table.round(2))
 ```
 
