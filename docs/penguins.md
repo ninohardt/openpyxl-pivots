@@ -1,0 +1,186 @@
+# Worked example: Palmer Penguins
+
+This page builds five PivotTables from a well-known public dataset and
+compares each one with the same report computed in pandas. The pictures are
+from desktop Excel. Before each picture was taken, Excel refreshed the
+PivotTable, and every cell stayed exactly as openpyxl-pivots wrote it.
+
+The data are 344 penguins of three species, observed on three islands of the
+Palmer Archipelago, Antarctica, from 2007 to 2009
+([palmerpenguins](https://allisonhorst.github.io/palmerpenguins/), Horst, Hill
+and Gorman, 2020, released under CC0). A copy is in
+[`examples/data/penguins.csv`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/data/penguins.csv).
+Like most real data it has gaps: two penguins were never measured, and eleven
+have no recorded sex. On the Data sheet these are empty cells.
+
+| File | What it does |
+| --- | --- |
+| [`examples/penguins.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins.py) | Writes `penguins-pivots.xlsx`: the data as the table `Penguins`, and one PivotTable per sheet. |
+| [`examples/penguins_pandas.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins_pandas.py) | The same five reports in pandas. |
+| [`tests/test_penguins_example.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/tests/test_penguins_example.py) | Checks that the two agree, cell by cell. |
+| [`examples/penguins_excel.py`](https://github.com/ninohardt/openpyxl-pivots/blob/main/examples/penguins_excel.py) | Opens the workbook in desktop Excel, refreshes every PivotTable, checks that nothing changed, and exports the pictures on this page. |
+
+```console
+python -m pip install openpyxl-pivots
+python examples/penguins.py
+```
+
+Each report below is one call:
+
+```python
+add_pivot_table(
+    workbook.create_sheet("Body mass"),
+    source="Penguins",  # the table on the Data sheet
+    destination="A1",
+    name="Bodymass",
+    sort="ascending",
+    rows=["species"],
+    columns=["island"],
+    values=[Value("body_mass_g", "average", name="Average body mass (g)", number_format="#,##0")],
+)
+```
+
+The sections show only the arguments that change.
+
+## Average body mass by species and island
+
+![Average body mass by species and island, in Excel](images/penguins-body-mass.png)
+
+```python
+rows=["species"],
+columns=["island"],
+values=[Value("body_mass_g", "average", name="Average body mass (g)", number_format="#,##0")],
+```
+
+```python
+pd.pivot_table(
+    df, index="species", columns="island", values="body_mass_g",
+    aggfunc="mean", margins=True, margins_name="Grand Total",
+)
+```
+
+Gentoo penguins live only on Biscoe and Chinstraps only on Dream. Excel
+leaves those cells empty, where pandas has `NaN`. Both averages skip the two
+penguins with no body mass.
+
+## Several statistics of one measurement
+
+![Count, mean, standard deviation, minimum and maximum of bill length by species, in Excel](images/penguins-bill-length.png)
+
+```python
+rows=["species"],
+values=[
+    Value("bill_length_mm", "count", name="Measured", number_format="0"),
+    Value("bill_length_mm", "average", name="Mean", number_format="0.00"),
+    Value("bill_length_mm", "stdDev", name="Std dev", number_format="0.00"),
+    Value("bill_length_mm", "min", name="Min", number_format="0.0"),
+    Value("bill_length_mm", "max", name="Max", number_format="0.0"),
+],
+```
+
+```python
+stats = ["count", "mean", "std", "min", "max"]
+table = df.groupby("species")["bill_length_mm"].agg(stats)
+table.loc["Grand Total"] = df["bill_length_mm"].agg(stats)
+```
+
+With two or more values and no column field, Excel puts the values side by
+side under a `Values` header. Excel's StdDev is the sample standard deviation,
+the same as pandas' `std()` (`ddof=1`). For the population version use
+`"stdDevp"`, which matches `std(ddof=0)`. The grand total is computed from
+all the penguins, not from the three species rows, in both tools.
+
+## Counting, blanks included
+
+![Penguins by species and sex, with a (blank) column, in Excel](images/penguins-sex.png)
+
+```python
+rows=["species"],
+columns=["sex"],
+values=[Value("species", "count", name="Penguins")],
+```
+
+```python
+pd.crosstab(
+    df["species"], df["sex"].fillna("(blank)"),
+    margins=True, margins_name="Grand Total",
+)
+```
+
+Excel keeps the eleven penguins with no recorded sex as a `(blank)` item.
+pandas leaves rows with a missing key out of a group unless you fill the gaps
+first (or pass `dropna=False` to `groupby`). Without that, its total would be
+333 instead of 344. Excel lists `(blank)` after the other items; pandas sorts
+the text `"(blank)"` first. Where there are no penguins at all (Chinstraps
+without a recorded sex), Excel leaves the cell empty and `crosstab` shows 0.
+
+`"count"` counts non-empty cells of any kind, like Excel's Count. To count
+only numbers, use `"countNums"` (Excel's Count Numbers).
+
+## Shares of a row
+
+![Each island's penguins by species, as a percentage of the row, in Excel](images/penguins-islands.png)
+
+```python
+rows=["island"],
+columns=["species"],
+values=[Value("species", "count", name="Share", show_as="percentOfRow", number_format="0.0%")],
+```
+
+```python
+pd.crosstab(
+    df["island"], df["species"],
+    normalize="index", margins=True, margins_name="Grand Total",
+)
+```
+
+`show_as="percentOfRow"` is Excel's *% of Row Total*. Unlike a count, a
+percentage is never empty: a species missing from an island shows 0.0%.
+`normalize="index"` in pandas gives the same numbers. pandas leaves out the
+row-total column, which is always 100%.
+
+## Number formats
+
+![Total body mass by island and year, shown in kilograms, in Excel](images/penguins-years.png)
+
+```python
+rows=["island"],
+columns=["year"],
+values=[Value("body_mass_g", "sum", name="Total body mass (kg)", number_format="#,##0.0,")],
+```
+
+```python
+pd.pivot_table(
+    df, index="island", columns="year", values="body_mass_g",
+    aggfunc="sum", margins=True, margins_name="Grand Total",
+)
+```
+
+The values are grams. The trailing comma in the number format makes Excel
+show them in thousands, so the report reads in kilograms while the cells keep
+the exact sums. pandas leaves display formatting to you.
+
+## What was checked
+
+- **pandas:** `tests/test_penguins_example.py` compares every cell of every
+  report with the pandas result. It runs in CI. The only differences it allows
+  are the ones described above: an empty cell where pandas has `NaN`, or 0 for
+  a count of nothing.
+- **Excel:** `examples/penguins_excel.py` opens the workbook in desktop Excel
+  (16.0, build 20326), refreshes each PivotTable, and requires every cell to be
+  identical before and after the refresh. All five were. The pictures were
+  exported in the same run.
+
+To check again and regenerate the pictures, on Windows with desktop Excel:
+
+```console
+python -m pip install -e ".[dev]" pywin32
+python examples/penguins_excel.py
+```
+
+## Not covered yet
+
+- Grouping a number field that has empty cells. Excel allows it and folds the
+  blanks into the first range, labelled for example `<170 or (blank)`.
+  openpyxl-pivots refuses to group such a field, which is why flipper length
+  isn't grouped into ranges here.

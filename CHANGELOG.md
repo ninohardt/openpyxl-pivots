@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+### Added
+
+- A worked example on the Palmer Penguins dataset (`docs/penguins.md`): five
+  PivotTables with pictures from Excel, the same reports in pandas, and a test
+  that compares them cell by cell. `examples/penguins_excel.py` re-checks the
+  reports in desktop Excel and regenerates the pictures.
+- pandas is a development dependency, for that comparison.
+- The README opens with badges, a short introduction, and a picture of its
+  example in Excel (`examples/readme_excel.py` regenerates the picture).
+
 ## 0.3.0 - 2026-12-13
 
 The first release published on PyPI.

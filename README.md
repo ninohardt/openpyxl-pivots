@@ -1,10 +1,36 @@
 # openpyxl-pivots
 
-Native creation of worksheet-backed PivotTables for openpyxl 3.1.5.
+[![PyPI](https://img.shields.io/pypi/v/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
+[![Python versions](https://img.shields.io/pypi/pyversions/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
+[![CI](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/pypi/dm/openpyxl-pivots)](https://pypistats.org/packages/openpyxl-pivots)
+[![License: MIT](https://img.shields.io/github/license/ninohardt/openpyxl-pivots)](https://github.com/ninohardt/openpyxl-pivots/blob/main/LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/ninohardt/openpyxl-pivots?style=social)](https://github.com/ninohardt/openpyxl-pivots)
 
-`openpyxl` can preserve existing PivotTables, but it does not expose a public
-API for creating them. `openpyxl-pivots` builds the required object graph and
-uses openpyxl's existing OOXML serializers and package writer.
+**Create real Excel PivotTables from Python.**
+
+[openpyxl](https://openpyxl.readthedocs.io/) keeps the PivotTables that are
+already in a workbook, but it can't create new ones. openpyxl-pivots adds
+that. Name the rows, columns, values and filters, and it writes a native
+PivotTable that Excel can refresh, filter and rearrange like one you built by
+hand. The finished report is already in the cells, so the file reads correctly
+even where nothing refreshes it.
+
+![The PivotTable from the example below, opened in Excel](https://raw.githubusercontent.com/ninohardt/openpyxl-pivots/main/docs/images/readme-example.png)
+
+*The workbook from the [example below](https://github.com/ninohardt/openpyxl-pivots#example), opened in Excel.*
+
+- **No Excel needed to build it.** Pure Python on top of openpyxl, on any
+  platform.
+- **Real PivotTables.** Any number of row, column, value and filter fields;
+  eleven aggregations; percentages of rows, columns or the total; date and
+  number grouping; sorting by label or by value; hidden items; three layouts.
+- **Checked against Excel.** Every feature is compared with what desktop Excel
+  computes for the same table, cell by cell. See
+  [validation status](https://github.com/ninohardt/openpyxl-pivots#validation-status).
+- **Seen on real data.** The
+  [Palmer Penguins worked example](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/penguins.md)
+  builds five reports and compares each one with pandas.
 
 > **Note:** This package is pre-1.0 (beta): the API may still evolve, and automated
 > verification currently runs against desktop Excel on Windows (English).
@@ -12,8 +38,6 @@ uses openpyxl's existing OOXML serializers and package writer.
 > application targets.
 
 ## Installation
-
-From PyPI:
 
 ```console
 python -m pip install openpyxl-pivots
@@ -25,24 +49,12 @@ The development version, directly from GitHub:
 python -m pip install git+https://github.com/ninohardt/openpyxl-pivots.git
 ```
 
-From a source checkout:
-
-```console
-python -m pip install .
-```
-
-For development:
+To work on the package itself, from a source checkout:
 
 ```console
 python -m pip install -e ".[dev]"
 pytest
 ```
-
-The package writes the PivotTable definition, the pivot cache definition and
-records, the package relationships, and the report cells themselves, so the
-workbook shows the finished report in any viewer. The cache is marked
-`refreshOnLoad` by default, so Excel rebuilds the view from the source range
-when it opens the file.
 
 ## Example
 
@@ -93,6 +105,15 @@ install()
 pivot_sheet.add_pivot_table(source="Data!A1:F5", destination="P1", name="ByRegion",
                             rows=["Region"], values=["Revenue"])
 ```
+
+The package writes the PivotTable definition, the pivot cache and its records,
+and the report cells. The cache is marked `refreshOnLoad` by default, so Excel
+rebuilds the view from the source range when it opens the file.
+
+For a longer example on real data, see the
+[Palmer Penguins worked example](https://github.com/ninohardt/openpyxl-pivots/blob/main/docs/penguins.md):
+five PivotTables, each shown in Excel and checked against the same report in
+pandas.
 
 ## Features
 
