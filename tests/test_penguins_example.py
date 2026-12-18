@@ -112,5 +112,30 @@ class PenguinsExampleTests(unittest.TestCase):
                             self.assertTrue(math.isclose(value, expected, rel_tol=1e-12), (key, value, expected))
 
 
+    def test_pandas_output_printed_in_the_docs(self):
+        page = EXAMPLES.parent / "docs" / "penguins.md"
+        if not page.exists():
+            self.skipTest("the docs are not part of this installation")
+        try:
+            import pandas  # noqa: F401
+        except ImportError:
+            self.skipTest("pandas is not installed")
+        text = page.read_text(encoding="utf-8")
+        with examples_on_path():
+            from penguins_pandas import bill_length, body_mass, load, sex
+
+            data = load()
+            printed = {
+                "Body mass": body_mass(data).round(0),
+                "Bill length": bill_length(data).round(2),
+                "Sex": sex(data),
+            }
+        for title, table in printed.items():
+            with self.subTest(report=title):
+                # The page drops the trailing spaces pandas pads lines with.
+                output = "\n".join(line.rstrip() for line in str(table).splitlines())
+                self.assertIn(f"```text\n{output}\n```", text)
+
+
 if __name__ == "__main__":
     unittest.main()

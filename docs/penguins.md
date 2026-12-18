@@ -40,7 +40,14 @@ add_pivot_table(
 )
 ```
 
-The sections show only the arguments that change.
+The sections show only the arguments that change. The pandas snippets start
+from the same CSV:
+
+```python
+import pandas as pd
+
+df = pd.read_csv("examples/data/penguins.csv")  # "NA" becomes a missing value
+```
 
 ## Average body mass by species and island
 
@@ -53,14 +60,25 @@ values=[Value("body_mass_g", "average", name="Average body mass (g)", number_for
 ```
 
 ```python
-pd.pivot_table(
+table = pd.pivot_table(
     df, index="species", columns="island", values="body_mass_g",
     aggfunc="mean", margins=True, margins_name="Grand Total",
 )
+print(table.round(0))
 ```
 
-Gentoo penguins live only on Biscoe and Chinstraps only on Dream. Excel
-leaves those cells empty, where pandas has `NaN`. Both averages skip the two
+```text
+island       Biscoe   Dream  Torgersen  Grand Total
+species
+Adelie       3710.0  3688.0     3706.0       3701.0
+Chinstrap       NaN  3733.0        NaN       3733.0
+Gentoo       5076.0     NaN        NaN       5076.0
+Grand Total  4716.0  3713.0     3706.0       4202.0
+```
+
+The numbers are the ones in the Excel picture. Gentoo penguins live only on
+Biscoe and Chinstraps only on Dream. Excel leaves those cells empty, where
+pandas has `NaN`. Both averages skip the two
 penguins with no body mass.
 
 ## Several statistics of one measurement
@@ -82,6 +100,17 @@ values=[
 stats = ["count", "mean", "std", "min", "max"]
 table = df.groupby("species")["bill_length_mm"].agg(stats)
 table.loc["Grand Total"] = df["bill_length_mm"].agg(stats)
+table.columns = ["Measured", "Mean", "Std dev", "Min", "Max"]
+print(table.round(2))
+```
+
+```text
+             Measured   Mean  Std dev   Min   Max
+species
+Adelie            151  38.79     2.66  32.1  46.0
+Chinstrap          68  48.83     3.34  40.9  58.0
+Gentoo            123  47.50     3.08  40.9  59.6
+Grand Total       342  43.92     5.46  32.1  59.6
 ```
 
 With two or more values and no column field, Excel puts the values side by
@@ -101,10 +130,20 @@ values=[Value("species", "count", name="Penguins")],
 ```
 
 ```python
-pd.crosstab(
+table = pd.crosstab(
     df["species"], df["sex"].fillna("(blank)"),
     margins=True, margins_name="Grand Total",
 )
+print(table)
+```
+
+```text
+sex          (blank)  female  male  Grand Total
+species
+Adelie             6      73    73          152
+Chinstrap          0      34    34           68
+Gentoo             5      58    61          124
+Grand Total       11     165   168          344
 ```
 
 Excel keeps the eleven penguins with no recorded sex as a `(blank)` item.
@@ -163,7 +202,8 @@ the exact sums. pandas leaves display formatting to you.
 ## What was checked
 
 - **pandas:** `tests/test_penguins_example.py` compares every cell of every
-  report with the pandas result. It runs in CI. The only differences it allows
+  report with the pandas result, and checks that the pandas output printed on
+  this page is what pandas prints. It runs in CI. The only differences it allows
   are the ones described above: an empty cell where pandas has `NaN`, or 0 for
   a count of nothing.
 - **Excel:** `examples/penguins_excel.py` opens the workbook in desktop Excel
