@@ -4,6 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
 [![Python versions](https://img.shields.io/pypi/pyversions/openpyxl-pivots)](https://pypi.org/project/openpyxl-pivots/)
 [![CI](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ninohardt/openpyxl-pivots/actions/workflows/ci.yml)
+[![Documentation](https://readthedocs.org/projects/openpyxl-pivots/badge/?version=latest)](https://openpyxl-pivots.readthedocs.io/)
 [![Downloads](https://img.shields.io/pypi/dm/openpyxl-pivots)](https://pypistats.org/packages/openpyxl-pivots)
 [![License: MIT](https://img.shields.io/github/license/ninohardt/openpyxl-pivots)](https://github.com/ninohardt/openpyxl-pivots/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/ninohardt/openpyxl-pivots?style=social)](https://github.com/ninohardt/openpyxl-pivots)
